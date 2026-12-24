@@ -1,5 +1,5 @@
 # Playwright公式イメージ: Chromium + 依存ライブラリ込み
-FROM mcr.microsoft.com/playwright:v1.48.0-jammy
+FROM mcr.microsoft.com/playwright:v1.66.1-jammy
 
 WORKDIR /app
 
