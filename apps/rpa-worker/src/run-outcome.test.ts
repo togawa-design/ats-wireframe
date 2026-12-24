@@ -1,0 +1,68 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import type { WatchResult } from './watcher-core';
+import { httpStatusFor, logEntryFor, logEntryForException, requestIdFrom } from './run-outcome';
+
+function result(partial: Partial<WatchResult>): WatchResult {
+  return { status: 'ok', newCount: 0, totalCount: 0, newRecords: [], ...partial };
+}
+
+test('成功は 200、セッション切れは 503、取得エラーは 500 を返す', () => {
+  assert.equal(httpStatusFor('ok'), 200);
+  assert.equal(httpStatusFor('session_expired'), 503);
+  assert.equal(httpStatusFor('error'), 500);
+});
+
+test('成功のログは INFO の rpa.watch.succeeded で、件数を出す', () => {
+  const entry = logEntryFor('mynavi', result({ status: 'ok', newCount: 2, totalCount: 10 }), 'trace-1');
+  assert.deepEqual(entry, {
+    severity: 'INFO',
+    message: '媒体の監視に成功しました（新着 2 件）',
+    event: 'rpa.watch.succeeded',
+    result: 'success',
+    media: 'mynavi',
+    newCount: 2,
+    totalCount: 10,
+    requestId: 'trace-1',
+  });
+});
+
+test('セッション切れのログは ERROR の rpa.watch.failed で、理由を出す', () => {
+  const entry = logEntryFor('doda', result({ status: 'session_expired', detail: 'ログイン画面にリダイレクトされました' }));
+  assert.equal(entry.severity, 'ERROR');
+  assert.equal(entry.event, 'rpa.watch.failed');
+  assert.equal(entry.result, 'failure');
+  assert.equal(entry.reason, 'session_expired');
+  assert.equal(entry.media, 'doda');
+  assert.equal(entry.detail, 'ログイン画面にリダイレクトされました');
+});
+
+test('取得エラーのログは理由 error で、長い詳細は切り詰める', () => {
+  const entry = logEntryFor('kimisuka', result({ status: 'error', detail: 'x'.repeat(1000) }));
+  assert.equal(entry.reason, 'error');
+  assert.ok(entry.detail);
+  assert.ok(entry.detail.length <= 301);
+});
+
+test('応募者の一覧（newRecords）はログに出さない', () => {
+  const entry = logEntryFor(
+    'mynavi',
+    result({ status: 'ok', newCount: 1, totalCount: 1, newRecords: [{ key: 'k1', label: '山田 太郎' }] })
+  );
+  const line = JSON.stringify(entry);
+  assert.ok(!line.includes('山田'));
+  assert.ok(!line.includes('k1'));
+});
+
+test('例外のログは理由 exception で、メッセージを出す', () => {
+  const entry = logEntryForException('mynavi', new Error('connection refused'));
+  assert.equal(entry.event, 'rpa.watch.failed');
+  assert.equal(entry.reason, 'exception');
+  assert.equal(entry.detail, 'connection refused');
+});
+
+test('X-Cloud-Trace-Context からトレース ID を取る。無ければ undefined', () => {
+  assert.equal(requestIdFrom('abc123/456;o=1'), 'abc123');
+  assert.equal(requestIdFrom(undefined), undefined);
+  assert.equal(requestIdFrom(''), undefined);
+});
