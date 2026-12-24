@@ -1,6 +1,6 @@
 # 監視台帳 (ats-wireframe)
 
-最終更新: 2026-12-24
+最終更新: 2026-12-25
 対象: フジアルテATS本体(`apps/web`) + 媒体RPAワーカー(`apps/rpa-worker`)
 参照ルール: kanshi 監視共通ルール v0.1 草案(`monitoring-rules.md` §6.1/§8)
 
@@ -113,14 +113,14 @@
 | 項目 | 内容 | EOL |
 |---|---|---|
 | 言語/ランタイム | Node.js(ローカル確認: v22.22.0。本番の固定バージョンは未確認、`package.json`に`engines`指定なし) | Node 22 LTS: 2027-04予定(要最新確認) |
-| フレームワーク | Next.js 16.4.0(App Router) | - |
-| UI | React 19.3.0 / React DOM 19.3.0 | - |
+| フレームワーク | Next.js 16.5.3(App Router) | - |
+| UI | React 19.3.1 / React DOM 19.3.1 | - |
 | 言語処理系 | TypeScript 5.9.3 | - |
 | DBアクセス | Prisma 6.19.3 / @prisma/client 6.19.3 | - |
 | DB | PostgreSQL(Cloud SQL、バージョン要確認。E2EローカルDockerは`postgres:16-alpine`) | PostgreSQL 16: 2028-11予定 |
-| 認証 | Firebase Auth(`firebase` 13.0.0 / `firebase-admin` 14.5.0) | - |
+| 認証 | Firebase Auth(`firebase` 13.5.1 / `firebase-admin` 14.7.0) | - |
 | ストレージ | Firebase Storage | - |
-| LINE連携 | `@line/bot-sdk` 11.3.0、`@line/liff` 2.31.2 | - |
+| LINE連携 | `@line/bot-sdk` 11.5.0、`@line/liff` 2.32.1 | - |
 | 実行基盤 | Cloud Run または Firebase App Hosting(**未確定**、`.env.example`に両論併記。要確認) | - |
 | PHP | **不使用**(リポジトリ全体に`.php`・`composer.json`なし) | - |
 
@@ -140,7 +140,8 @@
 ### 8.3 差分・要対応
 
 - `apps/web`・`apps/rpa-worker`とも本番の正確なNode.jsバージョン固定(Dockerfile/Cloud Run設定での明示)が未確認。EOL判定を速くするため、両方とも`engines.node`の明記とCloud Run側のランタイム設定確認を推奨
-- Dependabot: 2026-12-24に`.github/dependabot.yml`を追加(`apps/web`・`apps/rpa-worker`のnpmと、`apps/rpa-worker`のDockerイメージ。週次・月曜09:00 JST、PRの宛先は`develop`)。**Dependabotは既定ブランチ(`main`)の設定を読むため、`develop`を`main`に取り込むまでは動かない**。`playwright`(npm)とPlaywrightのDockerイメージは版をそろえる必要があるので対象外にし、手動で同時に上げる。GitHub Actionsはワークフローが無いため対象外(追加時に足す)。secret scanning・push protectionは有効(2026-12-24確認)。Dependabotアラート(脆弱性の通知)とセキュリティアップデートは無効
+- Dependabot: 2026-12-24に`.github/dependabot.yml`を追加し、`main`に取り込んで有効化(`apps/web`・`apps/rpa-worker`のnpmと、`apps/rpa-worker`のDockerイメージ。週次・月曜09:00 JST、PRの宛先は`develop`)。npmのメジャー版は自動PRにしない(書き換えが要ることがあるため計画して上げる)。`playwright`(npm)とPlaywrightのDockerイメージは版をそろえる必要があるので対象外にし、手動で同時に上げる。GitHub Actionsはワークフローが無いため対象外(追加時に足す)。secret scanning・push protectionは有効(2026-12-24確認)。Dependabotアラートとセキュリティアップデートは2026-12-24に有効化。**セキュリティアップデートのPRは既定ブランチ(`main`)宛てに来る**ため、閉じて同じ修正を`develop`で入れる運用にする
+- 脆弱性の対応(2026-12-25時点): 有効化した時点のアラートは97件(critical 6・high 45・medium 40・low 6)。Next.jsを16.4.6へ(#79)、マイナー・パッチの更新(#93・#59)、`npm audit fix`(lockfileのみ)で、`npm audit`の残りは`apps/web`が19件(high 5・moderate 14)、`apps/rpa-worker`が5件(moderate)。`apps/web`の残りは、ほぼ`prisma`(8へのメジャー版の更新が要る)と`firebase-tools`(16へのメジャー版の更新が要る。E2Eのエミュレーター用の開発ツール)の配下。ただし moderate の一部(`glob`・`rimraf`・`minimatch`・`gaxios`・`google-gax`系)は、本番で使う`firebase-admin`の配下(`@google-cloud/firestore`経由)にもある。rpa-workerの残りは`google-gax`系(`@google-cloud/secret-manager`のメジャー版の更新が要る)。本番で動いているrpa-workerへの反映は、次のデプロイ時
 - GitHub Actions自体が未導入のため、CI/CDログという概念がまだ存在しない
 
 ## 9. バックアップ/復旧手順(RPO/RTO)
@@ -171,7 +172,7 @@
 |---|---|---|
 | dev/prod環境分離 | 未確認(単一プロジェクトの疑い) | 高 |
 | サービスアカウント・請求ラベルの棚卸し | 未実施 | 中 |
-| Dependabot導入 | 設定ファイル追加済み(2026-12-24)。`main`への取り込み待ち・Dependabotアラート無効(§8.3) | 高(§6.1の直接対象) |
+| Dependabot導入 | 導入済み(2026-12-24)。アラート・セキュリティアップデートも有効。残りの脆弱性はメジャー版の更新(Prisma 8・firebase-tools 16・secret-manager)待ち(§8.3) | 中(残りのみ) |
 | 認証失敗/permission-deniedのログ記録 | 実装済み(2026-12-24、§6)。マスターの設定変更のevent記録は未対応 | 中(残りのみ) |
 | A1〜A10アラート | 全て未実装 | kanshi側の基盤整備待ち |
 | Cloud SQL PITR/バックアップ | **対応済み(2026-10-27)** | - |
