@@ -3,10 +3,13 @@ import { cookies, headers } from "next/headers";
 import {
   adminAuth,
   createSessionCookie,
+  verifySessionCookie,
   SESSION_COOKIE_NAME,
   SESSION_EXPIRES_IN_MS,
 } from "@/lib/firebase/admin";
 import { prisma } from "@/lib/prisma";
+import { recordAuditLog } from "@/lib/audit-log";
+import { logAuthFailed } from "@/lib/security-log";
 
 /**
  * ブラウザでの Google OAuth (Firebase Auth) 完了後に呼ばれる。
@@ -24,15 +27,22 @@ export async function POST(request: Request) {
   try {
     decoded = await adminAuth.verifyIdToken(idToken);
   } catch {
+    await logAuthFailed({ reason: "invalid_token", targetType: "staff_login" });
     return NextResponse.json({ error: "invalid idToken" }, { status: 401 });
   }
 
   if (!decoded.email) {
+    await logAuthFailed({ reason: "email_missing", targetType: "staff_login" });
     return NextResponse.json({ error: "email not present on token" }, { status: 401 });
   }
 
   const staff = await prisma.staff.findUnique({ where: { email: decoded.email } });
   if (!staff || !staff.is_active) {
+    await logAuthFailed({
+      reason: staff ? "inactive" : "not_registered",
+      staffId: staff?.id,
+      targetType: "staff_login",
+    });
     return NextResponse.json(
       { error: "このメールアドレスは担当者として登録されていません" },
       { status: 403 }
@@ -50,16 +60,14 @@ export async function POST(request: Request) {
   }
 
   const sessionCookie = await createSessionCookie(idToken);
-  const ipAddress =
-    (await headers()).get("x-forwarded-for")?.split(",")[0]?.trim() ?? "unknown";
+  const headersList = await headers();
+  const ipAddress = headersList.get("x-forwarded-for")?.split(",")[0]?.trim() ?? "unknown";
+  const userAgent = headersList.get("user-agent") ?? "unknown";
 
-  await prisma.auditLog.create({
-    data: {
-      staff_id: staff.id,
-      action: "login",
-      ip_address: ipAddress,
-    },
+  await prisma.staffSession.create({
+    data: { staff_id: staff.id, ip_address: ipAddress, user_agent: userAgent },
   });
+  await recordAuditLog({ staffId: staff.id, action: "login" });
 
   const cookieStore = await cookies();
   cookieStore.set(SESSION_COOKIE_NAME, sessionCookie, {
@@ -75,6 +83,32 @@ export async function POST(request: Request) {
 
 export async function DELETE() {
   const cookieStore = await cookies();
+  const sessionCookie = cookieStore.get(SESSION_COOKIE_NAME)?.value;
+
+  if (sessionCookie) {
+    try {
+      const decoded = await verifySessionCookie(sessionCookie);
+      const staff = decoded.email
+        ? await prisma.staff.findUnique({ where: { email: decoded.email } })
+        : null;
+      if (staff) {
+        const openSession = await prisma.staffSession.findFirst({
+          where: { staff_id: staff.id, logged_out_at: null },
+          orderBy: { logged_in_at: "desc" },
+        });
+        if (openSession) {
+          await prisma.staffSession.update({
+            where: { id: openSession.id },
+            data: { logged_out_at: new Date() },
+          });
+        }
+        await recordAuditLog({ staffId: staff.id, action: "logout" });
+      }
+    } catch {
+      // セッションCookieが無効(期限切れ等)でもログアウト自体は続行する。
+    }
+  }
+
   cookieStore.delete(SESSION_COOKIE_NAME);
   return NextResponse.json({ ok: true });
 }
