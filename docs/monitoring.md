@@ -177,7 +177,7 @@
 | Cloud SQL PITR/バックアップ | **対応済み(2026-10-27)** | - |
 | Firebase Storageのオブジェクトバージョニング | 無効(2026-10-27確認)。応募書類の誤削除・上書きからの復旧手段なし | 高 |
 | パブリックIPの扱い(許可ネットワーク/Connector方式) | 確認済み(2026-12-24)。現構成では外せない(§9)。プライベートIP化は別途検討 | 中 |
-| `rpa-worker` の媒体storageState投入 | 未投入。DB障害(§11)は解消したが、媒体の監視は動いていない | 高(監視を動かすなら) |
+| `rpa-worker` の媒体storageState投入 | 未投入。DB障害(§11)は解消したが、媒体の監視は動いていない。Scheduler 3ジョブは投入まで一時停止中(2026-12-24〜) | 高(監視を動かすなら) |
 | `rpa-worker` が媒体側の失敗でも HTTP 200 を返す | 未対応。`status: error` / `session_expired` でも200のため、Cloud Runの5xxアラートでは検知できない | 中 |
 | 本番実行基盤の確定(Cloud Run vs App Hosting) | 未確定 | 中 |
 | ATS本体(apps/web)の本番マイグレーション未実施 | 未着手(§9参照) | 本番投入前に要対応 |
@@ -195,6 +195,6 @@
   3. `rpa-worker` の `DB_PASSWORD` を版2に固定して新リビジョン `rpa-worker-00002-bwv` をデプロイ
   - 影響確認: `postgres` のパスワードを使っているのは `rpa-worker` のみ(`apps/web` は本番DB未使用、ローカル/E2EはローカルPostgres)
 - **確認した結果**: 12/24 17:31 JST、3ジョブを手動実行し、3媒体ともHTTP 200。
-- **残っていること**: 200になったのはDB接続が直ったためで、**媒体の監視はまだ動いていない**。storageStateのシークレットが空のため、レスポンスは `{"status":"error","detail":"storageState取得失敗: … has no versions."}`(§5.1)。媒体ごとのRPA専用アカウントを用意し、storageStateを投入するまでこの状態が続く。それまでScheduler 3ジョブを動かし続けるか一時停止するかは、担当と小川さんで判断する(現状は有効のまま)。
+- **残っていること**: 200になったのはDB接続が直ったためで、**媒体の監視はまだ動いていない**。storageStateのシークレットが空のため、レスポンスは `{"status":"error","detail":"storageState取得失敗: … has no versions."}`(§5.1)。媒体ごとのRPA専用アカウントを用意し、storageStateを投入するまでこの状態が続く。これを受けて、**Scheduler 3ジョブ(`rpa-watch-mynavi`/`-kimisuka`/`-doda`)を2026-12-24に一時停止した**(PAUSED)。storageStateを投入したら `gcloud scheduler jobs resume <ジョブ名> --project fujiarte-ats --location asia-northeast1` で再開する。
 - アプリ専用のDBユーザー(`postgres` 以外)への切り替えは未対応(任意の推奨事項)。
 
