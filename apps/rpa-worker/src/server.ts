@@ -1,6 +1,7 @@
 import express from 'express';
 import { runWatcher } from './watcher-core';
 import { adapters } from './adapters';
+import { httpStatusFor, logEntryFor, logEntryForException, requestIdFrom, writeLog } from './run-outcome';
 
 const app = express();
 const port = process.env.PORT || 8080;
@@ -13,15 +14,15 @@ app.post('/run/:media', async (req, res) => {
     return;
   }
 
+  const requestId = requestIdFrom(req.header('x-cloud-trace-context'));
   try {
     const result = await runWatcher(adapter, { headless: true });
-    if (result.status === 'session_expired') {
-      // TODO: ここでSlack通知等のアラートを飛ばし、人手による再ログインにエスカレーションする
-      console.error(`[${adapter.slug}] セッション失効を検知`);
-    }
-    res.status(200).json(result);
+    // 媒体側の失敗（セッション切れ・storageState 無し・取得エラー）も 5xx で返す。
+    // Cloud Run の 5xx の監視と Scheduler の実行結果で気づけるようにするため（run-outcome.ts）。
+    writeLog(logEntryFor(adapter.slug, result, requestId));
+    res.status(httpStatusFor(result.status)).json(result);
   } catch (err) {
-    console.error(`[${adapter.slug}] 実行エラー:`, err);
+    writeLog(logEntryForException(adapter.slug, err, requestId));
     res.status(500).json({ error: (err as Error).message });
   }
 });

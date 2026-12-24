@@ -179,7 +179,7 @@
 | Firebase Storageのオブジェクトバージョニング | 無効(2026-10-27確認)。応募書類の誤削除・上書きからの復旧手段なし | 高 |
 | パブリックIPの扱い(許可ネットワーク/Connector方式) | 確認済み(2026-12-24)。現構成では外せない(§9)。プライベートIP化は別途検討 | 中 |
 | `rpa-worker` の媒体storageState投入 | 未投入。DB障害(§11)は解消したが、媒体の監視は動いていない。Scheduler 3ジョブは投入まで一時停止中(2026-12-24〜) | 高(監視を動かすなら) |
-| `rpa-worker` が媒体側の失敗でも HTTP 200 を返す | 未対応。`status: error` / `session_expired` でも200のため、Cloud Runの5xxアラートでは検知できない | 中 |
+| `rpa-worker` が媒体側の失敗でも HTTP 200 を返す | コードは対応済み(2026-12-25、`apps/rpa-worker/src/run-outcome.ts`)。**本番は未デプロイ**。デプロイ後は、セッション切れを503、取得エラー(storageState無しを含む)・例外を500で返し、Cloud Runの5xxの監視とSchedulerの実行結果で気づける。あわせて構造化ログ(`event`: `rpa.watch.succeeded`/`rpa.watch.failed`、`reason`: `session_expired`/`error`/`exception`、`media`、件数。応募者の一覧は出さない)を出す。Scheduler 3ジョブの再開時に、5xxの監視のままにするか、`event=rpa.watch.failed`のログベースのアラートに切り替えるか(kanshiへの依頼)を決める | 中 |
 | 本番実行基盤の確定(Cloud Run vs App Hosting) | 未確定 | 中 |
 | ATS本体(apps/web)の本番マイグレーション未実施 | 未着手(§9参照) | 本番投入前に要対応 |
 | `docs/security/advisories.md`(脆弱性判定ログ) | 未作成 | 本件(PHP脆弱性)を機に次に作成予定 |
