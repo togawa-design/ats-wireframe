@@ -4,6 +4,7 @@ import type { PrismaClient } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import { adminAuth, createSessionCookie, verifySessionCookie } from "@/lib/firebase/admin";
 import { recordAuditLog } from "@/lib/audit-log";
+import { logAuthFailed } from "@/lib/security-log";
 import { POST, DELETE } from "./route";
 
 vi.mock("@/lib/prisma", () => ({
@@ -11,6 +12,9 @@ vi.mock("@/lib/prisma", () => ({
 }));
 vi.mock("@/lib/audit-log", () => ({
   recordAuditLog: vi.fn(),
+}));
+vi.mock("@/lib/security-log", () => ({
+  logAuthFailed: vi.fn(),
 }));
 vi.mock("@/lib/firebase/admin", () => ({
   adminAuth: { verifyIdToken: vi.fn() },
@@ -61,6 +65,7 @@ describe("POST /api/auth/session", () => {
     vi.mocked(adminAuth.verifyIdToken).mockRejectedValue(new Error("invalid"));
     const res = await POST(makeRequest({ idToken: "bad" }));
     expect(res.status).toBe(401);
+    expect(logAuthFailed).toHaveBeenCalledWith({ reason: "invalid_token", targetType: "staff_login" });
   });
 
   it("emailが無ければ401", async () => {
@@ -74,6 +79,11 @@ describe("POST /api/auth/session", () => {
     prismaMock.staff.findUnique.mockResolvedValue(null);
     const res = await POST(makeRequest({ idToken: "t" }));
     expect(res.status).toBe(403);
+    expect(logAuthFailed).toHaveBeenCalledWith({
+      reason: "not_registered",
+      staffId: undefined,
+      targetType: "staff_login",
+    });
   });
 
   it("有効なStaffならStaffSessionを作成し、ログインを監査ログに記録してCookieを発行する", async () => {

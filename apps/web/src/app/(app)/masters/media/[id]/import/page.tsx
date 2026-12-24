@@ -2,13 +2,17 @@ import { notFound, redirect } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { getCurrentStaff } from "@/lib/auth";
 import { canManage } from "@/lib/permissions";
+import { logPermissionDenied } from "@/lib/security-log";
 import { ImportForm } from "./import-form";
 
 export default async function MediaImportPage({ params }: PageProps<"/masters/media/[id]/import">) {
   const { id } = await params;
 
   const staff = await getCurrentStaff();
-  if (!staff || !canManage(staff)) redirect("/masters/media");
+  if (!staff || !canManage(staff)) {
+    if (staff) await logPermissionDenied({ staffId: staff.id, permission: "manage", targetType: "/masters/media/import" });
+    redirect("/masters/media");
+  }
 
   const media = await prisma.media.findUnique({ where: { id } });
   if (!media) notFound();

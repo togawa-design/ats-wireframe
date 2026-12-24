@@ -9,6 +9,7 @@ import {
 } from "@/lib/firebase/admin";
 import { prisma } from "@/lib/prisma";
 import { recordAuditLog } from "@/lib/audit-log";
+import { logAuthFailed } from "@/lib/security-log";
 
 /**
  * ブラウザでの Google OAuth (Firebase Auth) 完了後に呼ばれる。
@@ -26,15 +27,22 @@ export async function POST(request: Request) {
   try {
     decoded = await adminAuth.verifyIdToken(idToken);
   } catch {
+    await logAuthFailed({ reason: "invalid_token", targetType: "staff_login" });
     return NextResponse.json({ error: "invalid idToken" }, { status: 401 });
   }
 
   if (!decoded.email) {
+    await logAuthFailed({ reason: "email_missing", targetType: "staff_login" });
     return NextResponse.json({ error: "email not present on token" }, { status: 401 });
   }
 
   const staff = await prisma.staff.findUnique({ where: { email: decoded.email } });
   if (!staff || !staff.is_active) {
+    await logAuthFailed({
+      reason: staff ? "inactive" : "not_registered",
+      staffId: staff?.id,
+      targetType: "staff_login",
+    });
     return NextResponse.json(
       { error: "このメールアドレスは担当者として登録されていません" },
       { status: 403 }
