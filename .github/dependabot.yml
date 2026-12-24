@@ -18,6 +18,11 @@ updates:
       # マイナー・パッチはまとめて 1 本の PR にする（メジャーは個別）
       web-minor-patch:
         update-types: [minor, patch]
+    ignore:
+      # メジャー版は書き換えが要ることがあるので自動 PR にしない(計画して上げる)。
+      # 脆弱性のセキュリティアップデートはこの設定に関係なく届く
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
 
   # 媒体 RPA ワーカー
   - package-ecosystem: npm
@@ -38,6 +43,9 @@ updates:
       # playwright は Dockerfile のイメージ（mcr.microsoft.com/playwright）と版を
       # そろえる必要がある。片方だけ上がるとブラウザが起動しないので、手動で同時に上げる
       - dependency-name: playwright
+      # メジャー版は自動 PR にしない(上の apps/web と同じ)
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
 
   # 媒体 RPA ワーカーのコンテナイメージ
   - package-ecosystem: docker
@@ -52,6 +60,7 @@ updates:
       prefix: "chore(deps)"
     ignore:
       # 上の npm の playwright と同じ理由で、手動で同時に上げる
-      - dependency-name: mcr.microsoft.com/playwright
+      # (Docker の依存名はレジストリを除いた "playwright" になる。PR #58 で確認)
+      - dependency-name: playwright
 
   # GitHub Actions は、ワークフロー（.github/workflows/）を追加したときにここへ足す
