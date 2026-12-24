@@ -1,6 +1,6 @@
 # 監視台帳 (ats-wireframe)
 
-最終更新: 2026-10-27
+最終更新: 2026-12-24
 対象: フジアルテATS本体(`apps/web`) + 媒体RPAワーカー(`apps/rpa-worker`)
 参照ルール: kanshi 監視共通ルール v0.1 草案(`monitoring-rules.md` §6.1/§8)
 
@@ -62,7 +62,20 @@
 | 媒体RPA用ログイン情報・storageState | Secret Manager(`apps/rpa-worker/src/secrets.ts`で`getSecret`/`setSecret`実装あり) | RPA自動ログインのセッション再利用 |
 | Firebase Web設定(`NEXT_PUBLIC_FIREBASE_*`) | 公開値(秘密情報ではない) | クライアント側Firebase初期化 |
 
-ローテーション手順: 未整備(要作成)。
+### 5.1 Secret Manager(`fujiarte-ats`)の実在シークレット(2026-12-24時点)
+
+| シークレット | 版 | 参照元 | 状態 |
+|---|---|---|---|
+| `db-postgres-password` | 1(10/09、無効化はしていない), **2(12/24、使用中)** | Cloud Run `rpa-worker` の環境変数 `DB_PASSWORD`(**版2に固定**) | 使用中。Cloud SQL `postgres` ユーザーのパスワード。版1はCloud SQL側と一致していなかった(§11) |
+| `mynavi-storage-state` | なし(空) | `rpa-worker`(`watcher-core.ts` が `${slug}-storage-state` を参照) | **使用中だが空**。Scheduler `rpa-watch-mynavi` が参照 |
+| `kimisuka-storage-state` | なし(空) | 同上 | **使用中だが空**。Scheduler `rpa-watch-kimisuka` が参照 |
+| `doda-storage-state` | なし(空) | 同上 | **使用中だが空**。Scheduler `rpa-watch-doda` が参照 |
+| `mynavi-tenshoku-storage-state` | なし(空) | なし(アダプタがTS未移植) | **未使用**。移植時に使う予定の入れ物 |
+| `offerbox-storage-state` | なし(空) | なし(アダプタがTS未移植) | **未使用**。同上 |
+| `rekatsu-storage-state` | なし(空) | なし(アダプタがTS未移植) | **未使用**。同上 |
+| `baitai-credentials` | なし(空) | なし(コードからの参照なし) | **未使用**。媒体ログイン情報の保管先として作成したが未投入 |
+
+ローテーション手順(`db-postgres-password`): ①新しい値を手元のファイル(権限600)に生成 ②Cloud SQL Admin API の `users.update` にファイルからJSONで渡して設定(`gcloud sql users set-password --password=…` は引数がgcloudのログに残るため使わない) ③`gcloud secrets versions add db-postgres-password --data-file=…` ④`gcloud run services update rpa-worker --update-secrets=DB_PASSWORD=db-postgres-password:<新しい版>` で新リビジョンを出す ⑤ファイルを削除。値はチャット・md・コミット・ログに出さない。
 
 ## 6. ログ設計
 
@@ -140,7 +153,7 @@
 
 復元テスト: 同日、`fujiarte-ats-db-pitr-test`への point-in-time clone を実施し、接続・テーブル参照が正常に行えることを確認(検証後は削除済み)。ただし本番に実データが無い状態での検証のため、件数一致の確認は`applicant_watch_*`系3テーブルがいずれも0件同士の一致にとどまる。実データ投入後に改めて復元テストを行うことを推奨(RTO未計測)。
 
-パブリックIP(`ipv4Enabled: true`、許可ネットワーク未登録)の扱いは未着手。Cloud SQL Auth Proxy/Connector経由であれば許可ネットワーク登録は不要なため、本番の接続方式確定後に見直す。
+パブリックIP(`ipv4Enabled: true`、許可ネットワーク未登録)の扱い: 2026-12-24確認。**現構成ではパブリックIPを外せない**。Cloud Run `rpa-worker` はCloud Runの組み込みCloud SQL接続(`run.googleapis.com/cloudsql-instances`、`/cloudsql/…` のUnixソケット)を使っており、インスタンスにプライベートIPが無いため、この接続はパブリックIP経由で行われる。外すには先に「プライベートIPの付与(VPC+Private Service Access)+Cloud RunのDirect VPC egress」が必要。なお許可ネットワークは未登録のため、パブリックIPへ直接つなげるのはAuth Proxy/Connector(IAM認証あり)経由のみ。
 
 **この対応範囲の限界**: 上記のPITR/バックアップで戻せるのは**Cloud SQL(`fujiarte-ats-db`)のデータのみ**。以下は対象外であり、別途対策が必要:
 - Firebase Authのユーザー情報(本システムはStaffのログインにFirebase Authを使用)
@@ -163,7 +176,25 @@
 | A1〜A10アラート | 全て未実装 | kanshi側の基盤整備待ち |
 | Cloud SQL PITR/バックアップ | **対応済み(2026-10-27)** | - |
 | Firebase Storageのオブジェクトバージョニング | 無効(2026-10-27確認)。応募書類の誤削除・上書きからの復旧手段なし | 高 |
-| パブリックIPの扱い(許可ネットワーク/Connector方式) | 未着手 | 中 |
+| パブリックIPの扱い(許可ネットワーク/Connector方式) | 確認済み(2026-12-24)。現構成では外せない(§9)。プライベートIP化は別途検討 | 中 |
+| `rpa-worker` の媒体storageState投入 | 未投入。DB障害(§11)は解消したが、媒体の監視は動いていない | 高(監視を動かすなら) |
+| `rpa-worker` が媒体側の失敗でも HTTP 200 を返す | 未対応。`status: error` / `session_expired` でも200のため、Cloud Runの5xxアラートでは検知できない | 中 |
 | 本番実行基盤の確定(Cloud Run vs App Hosting) | 未確定 | 中 |
 | ATS本体(apps/web)の本番マイグレーション未実施 | 未着手(§9参照) | 本番投入前に要対応 |
 | `docs/security/advisories.md`(脆弱性判定ログ) | 未作成 | 本件(PHP脆弱性)を機に次に作成予定 |
+
+## 11. 障害記録
+
+### 2026-12-24: `rpa-worker` が DB のパスワード認証エラーで全件失敗(kanshi 依頼 `handoffs/ats-rpa-worker.md`)
+
+- **症状**: Cloud Run `rpa-worker` へのScheduler 3ジョブ(`rpa-watch-mynavi`/`-kimisuka`/`-doda`、15分ごと)のリクエストがすべてHTTP 500。ログが残る11/24以降に成功なし。10/09のデプロイ以降、一度も成功していなかった可能性が高い。
+- **原因**: Secret Manager `db-postgres-password`(版1)の値と、Cloud SQL `fujiarte-ats-db` の `postgres` ユーザーのパスワードが食い違っていた(`password authentication failed for user "postgres"`)。worker は媒体のstorageStateが空でも実行結果を `applicant_watch_run_log` に書こうとするため、DB接続の失敗で500になっていた。
+- **直したこと**(案A):
+  1. `postgres` のパスワードを新しく生成してCloud SQLに設定(値は画面・ログに出さず、ファイル経由でAPIに渡し、作業後に削除)
+  2. 同じ値を `db-postgres-password` の版2として追加
+  3. `rpa-worker` の `DB_PASSWORD` を版2に固定して新リビジョン `rpa-worker-00002-bwv` をデプロイ
+  - 影響確認: `postgres` のパスワードを使っているのは `rpa-worker` のみ(`apps/web` は本番DB未使用、ローカル/E2EはローカルPostgres)
+- **確認した結果**: 12/24 17:31 JST、3ジョブを手動実行し、3媒体ともHTTP 200。
+- **残っていること**: 200になったのはDB接続が直ったためで、**媒体の監視はまだ動いていない**。storageStateのシークレットが空のため、レスポンスは `{"status":"error","detail":"storageState取得失敗: … has no versions."}`(§5.1)。媒体ごとのRPA専用アカウントを用意し、storageStateを投入するまでこの状態が続く。それまでScheduler 3ジョブを動かし続けるか一時停止するかは、担当と小川さんで判断する(現状は有効のまま)。
+- アプリ専用のDBユーザー(`postgres` 以外)への切り替えは未対応(任意の推奨事項)。
+
