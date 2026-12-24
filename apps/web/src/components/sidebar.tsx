@@ -3,11 +3,14 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
+import type { StaffRole } from "@/generated/prisma/client";
 
 type NavItem = {
   href?: string;
   icon: string;
   label: string;
+  /** 指定時はこのロールのみ表示する(FR086)。未指定なら全ロールに表示。 */
+  roles?: StaffRole[];
 };
 
 type NavSection = {
@@ -16,15 +19,16 @@ type NavSection = {
   items: NavItem[];
 };
 
-// index.html のサイドバー構成に対応。STEP 0/1(認証・マスターデータ)で
-// 実装済みのものだけ href を持ち、それ以外は準備中として非活性表示にする。
+// index.html のサイドバー構成に対応。実装済みのものだけ href を持ち、
+// それ以外は準備中として非活性表示にする。
 const SECTIONS: NavSection[] = [
   {
     label: "メイン",
     items: [
       { href: "/", icon: "📊", label: "ダッシュボード" },
-      { icon: "👥", label: "応募者一覧" },
-      { icon: "🔄", label: "選考管理" },
+      { href: "/applicants", icon: "👥", label: "応募者一覧" },
+      { href: "/selections", icon: "🔄", label: "選考管理" },
+      { href: "/interviews", icon: "📋", label: "面接" },
       { icon: "📅", label: "カレンダー" },
     ],
   },
@@ -32,9 +36,14 @@ const SECTIONS: NavSection[] = [
     label: "LINE",
     badge: "新卒のみ",
     items: [
-      { icon: "💬", label: "メッセージ送信" },
-      { icon: "📝", label: "アンケート" },
-      { icon: "🎛️", label: "リッチメニュー" },
+      {
+        href: "/line-send",
+        icon: "💬",
+        label: "メッセージ送信",
+        roles: ["admin", "recruiter"],
+      },
+      { href: "/masters/surveys", icon: "📝", label: "アンケート" },
+      { href: "/masters/rich-menus", icon: "🎛️", label: "リッチメニュー" },
       { icon: "🔄", label: "自動化シナリオ" },
     ],
   },
@@ -49,12 +58,22 @@ const SECTIONS: NavSection[] = [
     ],
   },
   {
+    label: "書類・データ",
+    items: [
+      { icon: "📄", label: "書類管理" },
+      { href: "/analytics", icon: "📈", label: "分析・レポート" },
+    ],
+  },
+  {
     label: "設定",
-    items: [{ icon: "⚙️", label: "システム設定" }],
+    items: [
+      { href: "/users", icon: "👤", label: "ユーザー管理", roles: ["admin"] },
+      { href: "/masters/audit-logs", icon: "📜", label: "監査ログ", roles: ["admin"] },
+    ],
   },
 ];
 
-export function Sidebar() {
+export function Sidebar({ role }: { role: StaffRole }) {
   const pathname = usePathname();
 
   return (
@@ -66,7 +85,10 @@ export function Sidebar() {
         </span>
       </div>
 
-      {SECTIONS.map((section) => (
+      {SECTIONS.map((section) => {
+        const visibleItems = section.items.filter((item) => !item.roles || item.roles.includes(role));
+        if (visibleItems.length === 0) return null;
+        return (
         <div key={section.label} className="pt-3.5 pb-1">
           <div className="flex items-center gap-1.5 px-4 pb-1.5 text-[10.5px] font-medium tracking-wide text-sidebar-ring">
             {section.label}
@@ -76,7 +98,7 @@ export function Sidebar() {
               </span>
             )}
           </div>
-          {section.items.map((item) => {
+          {visibleItems.map((item) => {
             const active = item.href && pathname === item.href;
             const content = (
               <span className="flex items-center gap-2.5">
@@ -110,7 +132,8 @@ export function Sidebar() {
             );
           })}
         </div>
-      ))}
+        );
+      })}
     </nav>
   );
 }

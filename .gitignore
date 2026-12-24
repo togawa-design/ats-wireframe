@@ -30,3 +30,18 @@ apps/*/snapshot.json
 # 絶対にコミットしない
 poc/snapshot.json
 poc/*/snapshot.json
+tools/artifacts/artifacts.json
+
+# 認証情報・ログイン状態（Public リポジトリなので絶対にコミットしない）
+poc_ats/*.txt
+poc_baitai/*.txt
+poc/*/ws-endpoint*.txt
+poc_*/*storageState.json
+poc_baitai/*.xlsx
+
+# 媒体画面のスクリーンショット・取得結果（応募者の個人情報を含みうる）
+poc_ats/screenshots/
+poc_ats/result.json
+poc_baitai/screenshots/
+poc_baitai/results/
+poc_baitai/baitai-poc-report.*

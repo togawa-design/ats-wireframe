@@ -1,0 +1,55 @@
+import "server-only";
+import { headers } from "next/headers";
+import { prisma } from "@/lib/prisma";
+import type { AuditAction, Prisma } from "@/generated/prisma/client";
+import { logSecurityEvent, type SecurityEvent } from "@/lib/security-log";
+
+/** 監査ログの action を、監視ルール §3.2 の構造化ログの event 名に対応づける。 */
+const EVENT_BY_ACTION: Record<AuditAction, SecurityEvent> = {
+  login: "auth.login",
+  logout: "auth.logout",
+  export: "data.exported",
+  document_export: "data.exported",
+  status_change: "selection.status_changed",
+  offer: "selection.offered",
+  acceptance: "selection.accepted",
+  line_send: "line.sent",
+  edit_applicant: "applicant.edited",
+};
+
+/**
+ * FR088: 重要操作を監査ログ(AuditLog)に記録する。INSERT ONLYで削除・更新は行わない。
+ * あわせて同じ事象を構造化ログ（event 付き）にも出す（監視ルール §3.2。before/after の値は出さない）。
+ */
+export async function recordAuditLog(params: {
+  staffId: string;
+  action: AuditAction;
+  targetType?: string;
+  targetId?: string;
+  beforeValue?: Prisma.InputJsonValue;
+  afterValue?: Prisma.InputJsonValue;
+}) {
+  const headersList = await headers();
+  const ipAddress = headersList.get("x-forwarded-for")?.split(",")[0]?.trim() ?? "unknown";
+
+  await prisma.auditLog.create({
+    data: {
+      staff_id: params.staffId,
+      action: params.action,
+      target_type: params.targetType,
+      target_id: params.targetId,
+      before_value: params.beforeValue,
+      after_value: params.afterValue,
+      ip_address: ipAddress,
+    },
+  });
+
+  await logSecurityEvent({
+    event: EVENT_BY_ACTION[params.action],
+    result: "success",
+    message: `監査ログ: ${params.action}`,
+    staffId: params.staffId,
+    targetType: params.targetType,
+    targetId: params.targetId,
+  });
+}
