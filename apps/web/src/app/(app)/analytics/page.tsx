@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/table";
 import { getCurrentStaff } from "@/lib/auth";
 import { canViewAnalytics, restrictedPositionType } from "@/lib/permissions";
+import { logPermissionDenied } from "@/lib/security-log";
 import {
   getFunnelData,
   getMediaBreakdown,
@@ -28,6 +29,7 @@ import {
 export default async function AnalyticsPage({ searchParams }: PageProps<"/analytics">) {
   const staff = await getCurrentStaff();
   if (!staff || !canViewAnalytics(staff)) {
+    if (staff) await logPermissionDenied({ staffId: staff.id, permission: "view_analytics", targetType: "/analytics" });
     redirect("/");
   }
   const positionType = restrictedPositionType(staff);

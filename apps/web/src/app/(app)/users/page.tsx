@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/table";
 import { getCurrentStaff } from "@/lib/auth";
 import { isAdmin } from "@/lib/permissions";
+import { logPermissionDenied } from "@/lib/security-log";
 import { inviteStaff } from "./actions";
 import { RoleSelect } from "./role-select";
 import { ROLE_LABELS } from "./role-labels";
@@ -25,6 +26,7 @@ import { ActiveToggle } from "./active-toggle";
 export default async function UsersPage() {
   const currentStaff = await getCurrentStaff();
   if (!currentStaff || !isAdmin(currentStaff)) {
+    if (currentStaff) await logPermissionDenied({ staffId: currentStaff.id, permission: "admin", targetType: "/users" });
     redirect("/");
   }
 

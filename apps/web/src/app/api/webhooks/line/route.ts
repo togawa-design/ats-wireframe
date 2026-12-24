@@ -3,6 +3,7 @@ import type { webhook } from "@line/bot-sdk";
 import { verifyLineSignature, fetchLineMessageContent } from "@/lib/line/client";
 import { uploadLineMessageImage } from "@/lib/firebase/storage";
 import { prisma } from "@/lib/prisma";
+import { logAuthFailed } from "@/lib/security-log";
 
 /**
  * LINE Platformからのwebhook受信エンドポイント。
@@ -14,6 +15,7 @@ export async function POST(request: Request) {
   const signature = request.headers.get("x-line-signature");
 
   if (!verifyLineSignature(rawBody, signature)) {
+    await logAuthFailed({ reason: "invalid_signature", targetType: "line_webhook" });
     return NextResponse.json({ error: "invalid signature" }, { status: 401 });
   }
 

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getCurrentStaff } from "@/lib/auth";
 import { canViewAnalytics, restrictedPositionType } from "@/lib/permissions";
+import { logPermissionDenied } from "@/lib/security-log";
 import { getOfferAndAcceptanceSelections, parseFromDate, parseToDate } from "@/lib/analytics";
 import { toCsv } from "@/lib/csv";
 import { recordAuditLog } from "@/lib/audit-log";
@@ -9,6 +10,7 @@ import { recordAuditLog } from "@/lib/audit-log";
 export async function GET(request: Request) {
   const staff = await getCurrentStaff();
   if (!staff || !canViewAnalytics(staff)) {
+    if (staff) await logPermissionDenied({ staffId: staff.id, permission: "view_analytics", targetType: "/api/export/offers" });
     return NextResponse.json({ error: "この操作を行う権限がありません" }, { status: 403 });
   }
 

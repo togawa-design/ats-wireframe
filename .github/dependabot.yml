@@ -1,0 +1,57 @@
+# Dependabot の設定（全社の監視ルール §6: 週次の依存関係の更新）
+# 注意: Dependabot は既定ブランチ（main）にあるこのファイルを読む。PR の宛先は develop。
+version: 2
+updates:
+  # ATS 本体（Next.js + Prisma）
+  - package-ecosystem: npm
+    directory: /apps/web
+    target-branch: develop
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:00"
+      timezone: Asia/Tokyo
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      # マイナー・パッチはまとめて 1 本の PR にする（メジャーは個別）
+      web-minor-patch:
+        update-types: [minor, patch]
+
+  # 媒体 RPA ワーカー
+  - package-ecosystem: npm
+    directory: /apps/rpa-worker
+    target-branch: develop
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:00"
+      timezone: Asia/Tokyo
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      rpa-worker-minor-patch:
+        update-types: [minor, patch]
+    ignore:
+      # playwright は Dockerfile のイメージ（mcr.microsoft.com/playwright）と版を
+      # そろえる必要がある。片方だけ上がるとブラウザが起動しないので、手動で同時に上げる
+      - dependency-name: playwright
+
+  # 媒体 RPA ワーカーのコンテナイメージ
+  - package-ecosystem: docker
+    directory: /apps/rpa-worker
+    target-branch: develop
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:00"
+      timezone: Asia/Tokyo
+    commit-message:
+      prefix: "chore(deps)"
+    ignore:
+      # 上の npm の playwright と同じ理由で、手動で同時に上げる
+      - dependency-name: mcr.microsoft.com/playwright
+
+  # GitHub Actions は、ワークフロー（.github/workflows/）を追加したときにここへ足す

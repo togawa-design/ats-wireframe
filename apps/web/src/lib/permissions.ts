@@ -1,5 +1,6 @@
 import "server-only";
 import type { PositionType, StaffRole } from "@/generated/prisma/client";
+import { logPermissionDenied } from "@/lib/security-log";
 
 /**
  * FR086 ロールベースアクセス制御。
@@ -64,22 +65,31 @@ export function canViewAnalytics(staff: Staff): boolean {
   return staff.role !== "interviewer";
 }
 
+/**
+ * 権限が無ければ permission.denied を構造化ログに出してから例外を投げる（監視ルール §3.2）。
+ * ログ出力は待たない（assert* は同期関数のまま、呼び出し側を変えないため）。
+ */
+function deny(staff: Staff, permission: string): never {
+  void logPermissionDenied({ staffId: staff.id, permission });
+  throw new Error("この操作を行う権限がありません");
+}
+
 export function assertCanManage(staff: Staff) {
-  if (!canManage(staff)) throw new Error("この操作を行う権限がありません");
+  if (!canManage(staff)) deny(staff, "manage");
 }
 
 export function assertCanSendLine(staff: Staff) {
-  if (!canSendLine(staff)) throw new Error("この操作を行う権限がありません");
+  if (!canSendLine(staff)) deny(staff, "send_line");
 }
 
 export function assertCanRecordInterview(staff: Staff) {
-  if (!canRecordInterview(staff)) throw new Error("この操作を行う権限がありません");
+  if (!canRecordInterview(staff)) deny(staff, "record_interview");
 }
 
 export function assertCanDeleteInterview(staff: Staff) {
-  if (!canDeleteInterview(staff)) throw new Error("この操作を行う権限がありません");
+  if (!canDeleteInterview(staff)) deny(staff, "delete_interview");
 }
 
 export function assertIsAdmin(staff: Staff) {
-  if (!isAdmin(staff)) throw new Error("この操作を行う権限がありません");
+  if (!isAdmin(staff)) deny(staff, "admin");
 }

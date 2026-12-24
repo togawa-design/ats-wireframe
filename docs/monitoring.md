@@ -82,19 +82,19 @@
 | 項目 | 現状 |
 |---|---|
 | 監査ログ(アプリ内蔵) | `AuditLog`テーブルに実装済み(`src/lib/audit-log.ts`、INSERT ONLY)。記録イベント: `login`, `logout`, `export`, `status_change`, `offer`, `acceptance`, `line_send`, `edit_applicant`, `document_export`(`staff_id`, `target_type/id`, `before/after_value`, `ip_address`を記録)。管理画面に一覧表示あり(`/masters/audit-logs`) |
-| ルール§3.2のevent命名規則との整合 | 未整合。現状は`AuditAction` enum形式であり、`auth.failed`等のドット区切りevent名には未対応。認証**失敗**・permission-denied自体は現状記録されていない(成功操作が中心) |
+| 構造化ログ(ルール§3.2) | 2026-12-24実装(`apps/web/src/lib/security-log.ts`)。標準出力にJSON 1行(`severity`, `message`, `event`, `result`, `uid`(Staff IDのSHA-256先頭16桁), `reason`, `permission`, `targetType/Id`, `requestId`(Cloud Runのトレース), `ip`)。氏名・メール・トークンは出さない。記録するevent: `auth.failed`(理由: `invalid_token`/`email_missing`/`not_registered`/`inactive`/`session_invalid`/LIFFの`missing_token`・`invalid_liff_token`・`applicant_not_found`/LINE Webhookの`invalid_signature`)、`permission.denied`(`assert*`の拒否と、管理画面・分析・エクスポートAPIの権限チェック)、管理者操作の`staff.invited`/`staff.role_changed`/`staff.position_access_changed`/`staff.activated`/`staff.deactivated`、監査ログと同じ事象の`auth.login`/`auth.logout`/`data.exported`/`selection.*`/`line.sent`/`applicant.edited`。ログイン失敗は担当者が特定できないため`AuditLog`テーブルには入れず、構造化ログにだけ出す |
 | Cloud Audit Logs(データアクセス) | 要確認(有効化状況不明) |
 | アクセスログ(4xx/5xx集計) | 未確認・未整備と思われる |
 | CI/CDログ | GitHub Actions未導入(`.github/workflows`が存在しない)。デプロイ実施記録なし |
 
-**差分**: 認証失敗・権限拒否イベントの記録が無い(ルール3.2 MUST未達)。
+**差分**: 認証失敗・権限拒否・管理者操作・エクスポートの記録はルール3.2を満たした(2026-12-24)。残り: マスター(媒体・タグ・選考フロー・学校・リッチメニュー・アンケート)の設定変更は`event`付きで記録していない。ATS本体は本番未稼働のため、Cloud Loggingでの確認は本番投入後。
 
 ## 7. アラート一覧(§4.2 A1〜A10 実装状況)
 
 | # | 内容 | 状況 |
 |---|---|---|
 | A1 | 5xx率急増 | 未実装 |
-| A2 | 認証失敗急増 | 未実装(そもそも失敗ログ自体が無い) |
+| A2 | 認証失敗急増 | 未実装(失敗ログは2026-12-24から`event=auth.failed`で出る。ログベースのメトリクスで集計可能) |
 | A3 | リクエスト急増 | 未実装 |
 | A4 | Uptime | 未実装 |
 | A5 | IAM変更検知 | 未実装 |
@@ -140,7 +140,7 @@
 ### 8.3 差分・要対応
 
 - `apps/web`・`apps/rpa-worker`とも本番の正確なNode.jsバージョン固定(Dockerfile/Cloud Run設定での明示)が未確認。EOL判定を速くするため、両方とも`engines.node`の明記とCloud Run側のランタイム設定確認を推奨
-- Dependabot未導入(`.github/dependabot.yml`なし)。ルール6 MUST未達
+- Dependabot: 2026-12-24に`.github/dependabot.yml`を追加(`apps/web`・`apps/rpa-worker`のnpmと、`apps/rpa-worker`のDockerイメージ。週次・月曜09:00 JST、PRの宛先は`develop`)。**Dependabotは既定ブランチ(`main`)の設定を読むため、`develop`を`main`に取り込むまでは動かない**。`playwright`(npm)とPlaywrightのDockerイメージは版をそろえる必要があるので対象外にし、手動で同時に上げる。GitHub Actionsはワークフローが無いため対象外(追加時に足す)。secret scanning・push protectionは有効(2026-12-24確認)。Dependabotアラート(脆弱性の通知)とセキュリティアップデートは無効
 - GitHub Actions自体が未導入のため、CI/CDログという概念がまだ存在しない
 
 ## 9. バックアップ/復旧手順(RPO/RTO)
@@ -171,8 +171,8 @@
 |---|---|---|
 | dev/prod環境分離 | 未確認(単一プロジェクトの疑い) | 高 |
 | サービスアカウント・請求ラベルの棚卸し | 未実施 | 中 |
-| Dependabot導入 | 未導入 | 高(§6.1の直接対象) |
-| 認証失敗/permission-deniedのログ記録 | 未実装 | 高 |
+| Dependabot導入 | 設定ファイル追加済み(2026-12-24)。`main`への取り込み待ち・Dependabotアラート無効(§8.3) | 高(§6.1の直接対象) |
+| 認証失敗/permission-deniedのログ記録 | 実装済み(2026-12-24、§6)。マスターの設定変更のevent記録は未対応 | 中(残りのみ) |
 | A1〜A10アラート | 全て未実装 | kanshi側の基盤整備待ち |
 | Cloud SQL PITR/バックアップ | **対応済み(2026-10-27)** | - |
 | Firebase Storageのオブジェクトバージョニング | 無効(2026-10-27確認)。応募書類の誤削除・上書きからの復旧手段なし | 高 |

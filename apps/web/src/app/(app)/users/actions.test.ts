@@ -40,6 +40,7 @@ describe("inviteStaff", () => {
 
   it("管理者ならplaceholder google_idでStaffを作成する(職種区分未指定ならboth)", async () => {
     vi.mocked(getCurrentStaff).mockResolvedValue(admin);
+    prismaMock.staff.create.mockResolvedValue({ id: "new-staff-1" } as never);
     await inviteStaff(buildForm({ name: "山田太郎", email: "yamada@example.com", role: "recruiter" }));
 
     expect(prismaMock.staff.create).toHaveBeenCalledWith({
@@ -55,6 +56,7 @@ describe("inviteStaff", () => {
 
   it("職種区分を指定すればそれで作成する", async () => {
     vi.mocked(getCurrentStaff).mockResolvedValue(admin);
+    prismaMock.staff.create.mockResolvedValue({ id: "new-staff-1" } as never);
     await inviteStaff(
       buildForm({
         name: "山田太郎",

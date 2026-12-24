@@ -2,10 +2,14 @@ import { describe, expect, it, vi } from "vitest";
 import { mockDeep, type DeepMockProxy } from "vitest-mock-extended";
 import type { PrismaClient } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
+import { logSecurityEvent } from "@/lib/security-log";
 import { recordAuditLog } from "./audit-log";
 
 vi.mock("@/lib/prisma", () => ({
   prisma: mockDeep<PrismaClient>(),
+}));
+vi.mock("@/lib/security-log", () => ({
+  logSecurityEvent: vi.fn(),
 }));
 vi.mock("next/headers", () => ({
   headers: vi.fn(),
@@ -71,6 +75,27 @@ describe("recordAuditLog", () => {
         after_value: { stage: "screening" },
         ip_address: "203.0.113.1",
       },
+    });
+  });
+
+  it("同じ事象を、監視ルールの event 名で構造化ログにも出す（before/after は出さない）", async () => {
+    await mockHeaders("203.0.113.1");
+    vi.mocked(logSecurityEvent).mockClear();
+
+    await recordAuditLog({
+      staffId: "staff-1",
+      action: "export",
+      targetType: "Applicant",
+      beforeValue: { secret: "x" },
+    });
+
+    expect(logSecurityEvent).toHaveBeenCalledWith({
+      event: "data.exported",
+      result: "success",
+      message: "監査ログ: export",
+      staffId: "staff-1",
+      targetType: "Applicant",
+      targetId: undefined,
     });
   });
 });

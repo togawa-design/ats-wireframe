@@ -2,8 +2,25 @@ import "server-only";
 import { headers } from "next/headers";
 import { prisma } from "@/lib/prisma";
 import type { AuditAction, Prisma } from "@/generated/prisma/client";
+import { logSecurityEvent, type SecurityEvent } from "@/lib/security-log";
 
-/** FR088: 重要操作を監査ログ(AuditLog)に記録する。INSERT ONLYで削除・更新は行わない。 */
+/** 監査ログの action を、監視ルール §3.2 の構造化ログの event 名に対応づける。 */
+const EVENT_BY_ACTION: Record<AuditAction, SecurityEvent> = {
+  login: "auth.login",
+  logout: "auth.logout",
+  export: "data.exported",
+  document_export: "data.exported",
+  status_change: "selection.status_changed",
+  offer: "selection.offered",
+  acceptance: "selection.accepted",
+  line_send: "line.sent",
+  edit_applicant: "applicant.edited",
+};
+
+/**
+ * FR088: 重要操作を監査ログ(AuditLog)に記録する。INSERT ONLYで削除・更新は行わない。
+ * あわせて同じ事象を構造化ログ（event 付き）にも出す（監視ルール §3.2。before/after の値は出さない）。
+ */
 export async function recordAuditLog(params: {
   staffId: string;
   action: AuditAction;
@@ -25,5 +42,14 @@ export async function recordAuditLog(params: {
       after_value: params.afterValue,
       ip_address: ipAddress,
     },
+  });
+
+  await logSecurityEvent({
+    event: EVENT_BY_ACTION[params.action],
+    result: "success",
+    message: `監査ログ: ${params.action}`,
+    staffId: params.staffId,
+    targetType: params.targetType,
+    targetId: params.targetId,
   });
 }

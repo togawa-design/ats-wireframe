@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { logPermissionDenied } from "@/lib/security-log";
 import {
   canManage,
   canSendLine,
@@ -13,6 +14,10 @@ import {
   assertIsAdmin,
 } from "./permissions";
 import type { StaffPositionAccess, StaffRole } from "@/generated/prisma/client";
+
+vi.mock("@/lib/security-log", () => ({
+  logPermissionDenied: vi.fn(async () => {}),
+}));
 
 function staff(role: StaffRole, positionTypeAccess: StaffPositionAccess = "both") {
   return { id: "s1", role, position_type_access: positionTypeAccess };
@@ -118,5 +123,19 @@ describe("assert系", () => {
   it("assertIsAdminは管理者以外なら例外を投げる", () => {
     expect(() => assertIsAdmin(staff("recruiter"))).toThrow("この操作を行う権限がありません");
     expect(() => assertIsAdmin(staff("admin"))).not.toThrow();
+  });
+});
+
+describe("権限拒否の記録（監視ルール §3.2）", () => {
+  it("拒否したときは permission.denied を記録してから例外を投げる", () => {
+    vi.mocked(logPermissionDenied).mockClear();
+    expect(() => assertIsAdmin(staff("viewer"))).toThrow("この操作を行う権限がありません");
+    expect(logPermissionDenied).toHaveBeenCalledWith({ staffId: "s1", permission: "admin" });
+  });
+
+  it("許可したときは記録しない", () => {
+    vi.mocked(logPermissionDenied).mockClear();
+    assertCanManage(staff("recruiter"));
+    expect(logPermissionDenied).not.toHaveBeenCalled();
   });
 });
