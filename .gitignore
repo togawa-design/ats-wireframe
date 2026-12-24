@@ -30,3 +30,4 @@ apps/*/snapshot.json
 # 絶対にコミットしない
 poc/snapshot.json
 poc/*/snapshot.json
+tools/artifacts/artifacts.json
