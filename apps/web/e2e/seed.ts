@@ -1,19 +1,22 @@
 // E2E専用の最小シード。テスト用Staff以外のマスターデータは各specが必要に応じて作る。
 import { createPrismaClient } from "../src/lib/prisma-client-factory";
+import { E2E_DATABASE_URL } from "./database-url";
 import { E2E_STAFF_EMAIL } from "./global-setup";
 
-// 書き込み先がローカルの DB であることを確かめる。共有の DB や、プロキシ経由の本番に
-// 管理者のテスト用スタッフを作らないため（直接 `npx tsx e2e/seed.ts` を実行したときも含む）。
-const target = process.env.DATABASE_URL ?? "";
-const host = (() => {
+// 書き込み先は E2E 用の DB（e2e/database-url.ts）だけ。シェルや .env の DATABASE_URL は読まない
+// （直接 `npx tsx e2e/seed.ts` を実行したときも、開発用・本番の DB に管理者のテスト用スタッフを作らない）。
+// 念のため、接続先がローカルで、?host= で別の場所に向けていないことも確かめる。
+// ただし 127.0.0.1 で待ち受ける Cloud SQL Auth Proxy は見分けられないので、E2E_DATABASE_URL に本番を入れないこと。
+const target = E2E_DATABASE_URL;
+const parsed = (() => {
   try {
-    return new URL(target).hostname;
+    return new URL(target);
   } catch {
-    return "";
+    return undefined;
   }
 })();
-if (!["localhost", "127.0.0.1", "[::1]"].includes(host)) {
-  throw new Error("E2E の seed はローカルの DB（localhost）にだけ書き込みます。DATABASE_URL の接続先を確かめてください");
+if (!parsed || !["localhost", "127.0.0.1", "[::1]"].includes(parsed.hostname) || parsed.searchParams.has("host")) {
+  throw new Error("E2E の seed はローカルの DB にだけ書き込みます。E2E_DATABASE_URL の接続先を確かめてください");
 }
 
 const prisma = createPrismaClient(target);

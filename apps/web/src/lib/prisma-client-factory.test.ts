@@ -199,3 +199,24 @@ describe("本番での暗号化の確認", () => {
     expect(() => toPgConnectionOptions(BASE)).not.toThrow();
   });
 });
+
+describe("本番での暗号化の確認（すり抜けの防止）", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("uselibpqcompat が付いていれば、sslmode=require でも止める", () => {
+    vi.stubEnv("NODE_ENV", "production");
+    expect(() => toPgConnectionOptions(`${BASE}?sslmode=require&uselibpqcompat=true`)).toThrow("sslmode");
+  });
+
+  it("ホストが localhost でも、?host= で別の TCP ホストに向けていれば止める", () => {
+    vi.stubEnv("NODE_ENV", "production");
+    expect(() => toPgConnectionOptions("postgresql://app:pw@localhost/ats?host=db.example.test")).toThrow("sslmode");
+  });
+
+  it("?host= がループバックなら sslmode なしで通す", () => {
+    vi.stubEnv("NODE_ENV", "production");
+    expect(() => toPgConnectionOptions("postgresql://app:pw@localhost/ats?host=127.0.0.1")).not.toThrow();
+  });
+});

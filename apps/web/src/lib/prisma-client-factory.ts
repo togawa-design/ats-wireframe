@@ -33,10 +33,14 @@ const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
  */
 function assertEncryptedInProduction(url: URL): void {
   if (process.env.NODE_ENV !== "production") return;
-  const viaSocket = url.searchParams.get("host")?.startsWith("/") ?? false;
-  if (viaSocket || LOOPBACK_HOSTS.has(url.hostname)) return;
+  // ?host= があれば、実際の接続先はそちら（/ で始まれば Unix ソケット、そうでなければ TCP のホスト）
+  const hostParam = url.searchParams.get("host");
+  if (hostParam?.startsWith("/")) return;
+  const effectiveHost = hostParam ?? url.hostname;
+  if (LOOPBACK_HOSTS.has(effectiveHost) || (hostParam && LOOPBACK_HOSTS.has(`[${hostParam}]`))) return;
   const sslmode = url.searchParams.get("sslmode");
-  if (!sslmode || sslmode === "disable" || sslmode === "no-verify") {
+  // uselibpqcompat は sslmode=require などを libpq と同じ「証明書を検証しない」意味に変える
+  if (!sslmode || sslmode === "disable" || sslmode === "no-verify" || url.searchParams.has("uselibpqcompat")) {
     throw new Error(
       "本番で DB に TCP でつなぐときは、DATABASE_URL に証明書を検証する sslmode（verify-full など）を指定してください。" +
         "Cloud SQL では Unix ソケット（?host=/cloudsql/...）か Auth Proxy を使います"
