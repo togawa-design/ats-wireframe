@@ -30,7 +30,7 @@ E2Eは2階層で運用する。
   3. エミュレータのREST APIでIDトークンに交換
   4. 本番と同じ `/api/auth/session` にPOSTしてセッションCookieを発行
   という手順でログイン済み状態を作る。バイパスするのは「Googleの画面」だけで、アプリ側の認証ロジック自体は本番同様にテストされる。
-- **DB**: 本番のCloud SQL（`fujiarte-ats-db`）は絶対に使わない。`e2e/docker-compose.yml` でローカルPostgresを都度起動し、マイグレーション+シードを流してから実行する。
+- **DB**: 本番のCloud SQLは絶対に使わない。`e2e/docker-compose.yml` でローカルPostgresを都度起動し、マイグレーション+シードを流してから実行する。
 - 実行: `npm run test:e2e`（Docker起動 → マイグレーション → Firebase Emulator起動 → Playwright実行 → Docker停止、まで一括）
 
 ### 実行環境について

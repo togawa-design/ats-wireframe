@@ -1,7 +1,7 @@
 """PreToolUse(Bash) フックの判定部分。入口は require-review.sh。
 
 Claude が git push / gh pr create を実行する前に、push するコミットに
-code-reviewer の「レビュー済みの印」（<git common dir>/claude-review/<sha>）があるかを確かめる。
+reviewer の「レビュー済みの印」（<git common dir>/claude-review/<sha>）があるかを確かめる。
 終了コード 2 = 止める（理由は stderr）、0 = 通す。
 
 方針: うっかりの push を止めるためのもの。判定できない形は止める側に倒す。
@@ -427,7 +427,7 @@ def main() -> None:
         block(
             "レビュー済みの印がありません。\n"
             + "\n".join(c.missing)
-            + "\ncode-reviewer エージェントでこのコミットをレビューし、「問題なし」の判断で印が書かれてから、もう一度実行してください。"
+            + "\nreviewer エージェントでこのコミットをレビューし、「問題なし」の判断で印が書かれてから、もう一度実行してください。"
         )
     sys.exit(0)
 

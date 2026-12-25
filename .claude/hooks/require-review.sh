@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # PreToolUse(Bash) フック: Claude が git push / gh pr create を実行する前に、
-# push するコミットを code-reviewer エージェントが「問題なし」と判断した印があるかを確かめる。
+# push するコミットを reviewer エージェントが「問題なし」と判断した印があるかを確かめる。
 # 印が無ければ止める（終了コード 2。理由は stderr で Claude に返る）。判定は require_review.py。
 #
 # 印: <git の共通ディレクトリ>/claude-review/<コミット ID>（.git の中なので Git の管理外）
-#   書くのは code-reviewer エージェントの役目（.claude/agents/code-reviewer.md）。仕組みで強制はしていない（運用の約束）。
+#   書くのは reviewer エージェントの役目（.claude/agents/reviewer.md）。仕組みで強制はしていない（運用の約束）。
 # 対象外: このフックは Claude Code の Bash ツールにだけ効く。人が手で push するときは止まらない。
 # 確認: bash .claude/hooks/require-review.test.sh
 set -u
