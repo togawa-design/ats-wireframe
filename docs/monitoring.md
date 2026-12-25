@@ -101,7 +101,7 @@
 | A5 | IAM変更検知 | 未実装 |
 | A6 | Rulesデプロイ検知 | 未実装 |
 | A7 | Secret Manager異常アクセス | 未実装 |
-| A8 | Scheduler失敗検知 | 専用のアラートは無い。ジョブは`rpa-watch-mynavi`/`-kimisuka`/`-doda`の3つ(15分ごと、`attemptDeadline` 180秒、**再試行0回**(`retryConfig`未設定)、2026-12-24から一時停止中)。`rpa-worker`は媒体側の失敗を5xxで返すので(2026-12-25〜)、A1の5xxのアラートで拾える。3ジョブは同じ時刻に動くため、全部が失敗すると1回で5分間に3件となり通知される |
+| A8 | Scheduler失敗検知 | 専用のアラートは無い。ジョブは`rpa-watch-mynavi`/`-kimisuka`/`-doda`の3つ(15分ごと、`attemptDeadline` 180秒、**再試行0回**(`retryConfig.retryCount`未設定で既定の0回)、2026-12-24から一時停止中)。`rpa-worker`は媒体側の失敗を5xxで返すので(2026-12-25〜)、A1の5xxのアラートで拾えるのは**3媒体とも同時に失敗したときだけ**。3ジョブは同じ時刻に動くため、全部が失敗すると5分間に3件となり通知されるが、1媒体だけの失敗(例: 1媒体のセッション切れ)は5分間に1件で、しきい値(2を超える)に届かず**通知されない** |
 | A9 | コスト異常 | 未実装 |
 | A10 | `allUsers`新規公開検知 | 未実装 |
 
@@ -183,7 +183,7 @@ A1・A3はkanshiが入れたアラートポリシーで実装済み(2026-12-25�
 | Firebase Storageのオブジェクトバージョニング | 無効(2026-10-27確認)。応募書類の誤削除・上書きからの復旧手段なし | 高 |
 | パブリックIPの扱い(許可ネットワーク/Connector方式) | 確認済み(2026-12-24)。現構成では外せない(§9)。プライベートIP化は別途検討 | 中 |
 | `rpa-worker` の媒体storageState投入 | 未投入。DB障害(§11)は解消したが、媒体の監視は動いていない。Scheduler 3ジョブは投入まで一時停止中(2026-12-24〜) | 高(監視を動かすなら) |
-| `rpa-worker` が媒体側の失敗でも HTTP 200 を返す | 対応済み(2026-12-25、`apps/rpa-worker/src/run-outcome.ts`)。同日本番にデプロイ(リビジョン`rpa-worker-00003-q7x`、戻し先は`rpa-worker-00002-bwv`)。セッション切れを503、取得エラー(storageState無しを含む)・例外を500で返し、Cloud Runの5xxの監視とSchedulerの実行結果で気づける。あわせて構造化ログ(`event`: `rpa.watch.succeeded`/`rpa.watch.failed`、`reason`: `session_expired`/`error`/`exception`、`media`、件数。応募者の一覧は出さない)を出す。HTTPの応答の本文からも応募者の一覧を外した(状態と件数だけ返す。本番は次のデプロイから)。Schedulerの再試行は0回なので、5xxにしても同じ処理が繰り返されることはない。Scheduler 3ジョブの再開時に、5xxの監視のままにするか、`event=rpa.watch.failed`のログベースのアラートに切り替えるか(kanshiへの依頼)を決める | 済(残りは再開時の判断) |
+| `rpa-worker` が媒体側の失敗でも HTTP 200 を返す | 対応済み(2026-12-25、`apps/rpa-worker/src/run-outcome.ts`)。同日本番にデプロイ(リビジョン`rpa-worker-00003-q7x`、戻し先は`rpa-worker-00002-bwv`)。セッション切れを503、取得エラー(storageState無しを含む)・例外を500で返し、Cloud Runの5xxの監視とSchedulerの実行結果で気づける。あわせて構造化ログ(`event`: `rpa.watch.succeeded`/`rpa.watch.failed`、`reason`: `session_expired`/`error`/`exception`、`media`、件数。応募者の一覧は出さない)を出す。HTTPの応答の本文からも応募者の一覧を外した(状態と件数だけ返す。本番は次のデプロイから)。Schedulerの再試行は0回なので、5xxにしても同じ処理が繰り返されることはない。ただしA1の5xxのアラートでは1媒体だけの失敗は通知されない(§7 A8)。Scheduler 3ジョブの再開時に、5xxの監視のままにするか、`event=rpa.watch.failed`のログベースのアラートに切り替えるか(kanshiへの依頼)を決める | 済(残りは再開時の判断) |
 | 本番実行基盤の確定(Cloud Run vs App Hosting) | 未確定 | 中 |
 | ATS本体(apps/web)の本番マイグレーション未実施 | 未着手(§9参照) | 本番投入前に要対応 |
 | `docs/security/advisories.md`(脆弱性判定ログ) | 未作成 | 本件(PHP脆弱性)を機に次に作成予定 |
