@@ -31,8 +31,8 @@ DOCS = [
      "ATS のデータフロー設計。データの流れ、LIFF のトークンの流れ、認証・権限の流れ、ERD を図で示した設計書。"),
     ("roadmap", "roadmap.html", "ロードマップ", "html",
      "ATS の開発ロードマップ。Phase 1〜3 の機能の分け方、データを作る順序、ガントチャートのスケジュール。"),
-    ("monitoring", "docs/monitoring.md", "監視台帳", "md",
-     "ATS の監視台帳。プロジェクト、公開エンドポイント、Rules、サービスアカウント、シークレット、ログ、アラート、使用技術、バックアップ、未達項目、障害記録を表でまとめた台帳。"),
+    ("monitoring", "docs/monitoring.md", "監視", "md",
+     "ATS の監視の説明。従っているルール、実装済みの項目、台帳の置き場所（台帳の本体は kanshi の非公開リポジトリ）。"),
     ("security", "security.html", "セキュリティ", "html",
      "ATS のセキュリティ設計書。認証、権限、個人情報の扱い、通信と保存の暗号化、監査ログなどの設計。"),
     ("table", "table-spec.html", "テーブル定義", "html",
@@ -57,7 +57,7 @@ DOCS = [
 EXTRA_MD = {"testing": ["apps/web/e2e/scenarios/README.md"]}
 
 TITLES = {
-    "monitoring": "ATS 監視台帳",
+    "monitoring": "ATS 監視",
     "testing": "ATS テスト方針",
 }
 

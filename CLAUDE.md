@@ -15,12 +15,14 @@ ATS（採用管理システム）の設計ドキュメント（HTML、GitHub Pag
 全社のインフラチームは `/Users/ogawatakuya/projects/kanshi`（kanshi）。`obt-kanshi` プロジェクトで全プロジェクトの設定・コスト・公開面・権限を**読み取り専用**で日次点検し、Slack に通知している。
 
 - **新規の GCP / Firebase プロジェクト、GitHub リポジトリ、Cloudflare 等の作成は、kanshi に依頼する**（標準構成: `kanshi/infra-team-charter.md` §4.2）。自分で作らない
-- 共通の監視ルール: `kanshi/monitoring-rules.md`（このリポジトリには複製しない）。対応状況・未達項目は `docs/monitoring.md` に記載する
-- 公開エンドポイント・Rules・サービスアカウント・シークレット・スケジュール関数・アラート・バックアップを増減／変更したら、**同じ変更で `docs/monitoring.md` の台帳も更新する**
+- 共通の監視ルール: `kanshi/monitoring-rules.md`（このリポジトリには複製しない）
+- **監視の台帳の本体は kanshi の非公開リポジトリ（`ledgers/ats-wireframe.md`）にある**（2026-12-25 から。このリポジトリは Public のため）。`docs/monitoring.md` は、従っているルール・実装済みの項目名・台帳の置き場所だけを書く短い説明で、しきい値・検知の穴・インスタンス名・シークレット名とその状態・認証のない入口・本番の状態・障害記録の詳細は書かない
+- 公開エンドポイント・Rules・サービスアカウント・シークレット・スケジュール関数・アラート・バックアップを増減／変更したら、**同じ変更の中で、台帳に書く内容をまとめて kanshi に渡す**（反映は kanshi が行う）。実装済みの項目が増減したときだけ `docs/monitoring.md` の項目名も直す
+- 媒体 RPA の Cloud Scheduler を再開する前に kanshi に知らせる（再開に合わせて、kanshi が媒体の監視の失敗のアラートを足すため）
 - 本番の IAM・公開設定・Rules・課金設定の変更は、事前に「何を・なぜ・戻し方」を提示して小川さんの承認を得る。権限付与や組織ポリシーの変更は、小川さんが実行する
-- kanshi の日次点検（Slack の `[設定点検]`）で指摘を受けた項目は、対応状況を `docs/monitoring.md` に反映する
+- kanshi の日次点検（Slack の `[設定点検]`）で指摘を受けた項目は、対応状況を kanshi に渡す（台帳への反映は kanshi が行う）
 - 秘密情報（トークン・鍵・Webhook URL・パスワード）は、CLAUDE.md・md・チャット・コミットに平文で書かない。保管は Secret Manager 等
-- バックアップ整備の依頼: `kanshi/handoffs/backup-request.md` §4（Cloud SQL `fujiarte-ats-db` の自動バックアップ・PITR・削除保護。パブリック IP の扱いは、バックアップの後に相談）
+- バックアップ整備の依頼: `kanshi/handoffs/backup-request.md` §4（Cloud SQL の自動バックアップ・PITR・削除保護）
 
 ## 技術構成
 | 項目 | 内容 |
@@ -28,7 +30,7 @@ ATS（採用管理システム）の設計ドキュメント（HTML、GitHub Pag
 | 設計ドキュメント | ルートの HTML（GitHub Pages で公開） |
 | 画面・API（PoC） | `apps/web`: Next.js + Prisma（PostgreSQL）。認証・ファイルは Firebase（Auth・Storage） |
 | 媒体 RPA | `apps/rpa-worker`: TypeScript のワーカー |
-| GCP | `fujiarte-ats`（Cloud SQL `fujiarte-ats-db` など） |
+| GCP | `fujiarte-ats`（Cloud SQL・Cloud Run・Cloud Scheduler・Secret Manager など） |
 
 ## コマンド（`apps/web` で実行）
 | 目的 | コマンド |
@@ -51,7 +53,7 @@ ATS（採用管理システム）の設計ドキュメント（HTML、GitHub Pag
 | セキュリティ | `security.html` |
 | テストと完了の定義 | `apps/web/TESTING.md` |
 | Git の運用 | `CONTRIBUTING.md` |
-| 監視 | `docs/monitoring.md` |
+| 監視 | `docs/monitoring.md`（短い説明。台帳の本体は kanshi の非公開リポジトリ） |
 
 ## ブランチ
 - `CONTRIBUTING.md` の流れ（feature → develop → main、squash）に従う。全社の標準（main 1 本）の例外（2026-12-25、小川さんの決定）
