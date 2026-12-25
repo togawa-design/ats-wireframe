@@ -56,4 +56,5 @@
 - サービスの区分（T1 有償で業務に使う／T2 止まっても業務は続く／T3 社内）に合わせた SLO・監視・復旧（kanshi の standards/dev/sla.md）
 
 ## 監視
-- 監視の内容は `docs/monitoring.md` にまとめ、kanshi に提出する（共通ルールは kanshi の monitoring-rules.md）
+- 監視の内容は台帳（CLAUDE.md の参照マップの「監視」）にまとめ、kanshi に提出する（共通ルールは kanshi の monitoring-rules.md）
+- 公開リポジトリは、台帳の本体を kanshi の非公開の場所に置く。リポジトリの `docs/monitoring.md` には「共通ルールに従う」「サービスの区分」「実装済みの項目名」「本体は非公開の場所にある」だけを書き、しきい値・検知の穴・インフラの構成・シークレット名は書かない。監視が変わったら、内容を書いて kanshi に渡す
