@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { WatchResult } from './watcher-core';
-import { httpStatusFor, logEntryFor, logEntryForException, requestIdFrom } from './run-outcome';
+import { httpStatusFor, logEntryFor, logEntryForException, requestIdFrom, responseBodyFor } from './run-outcome';
 
 function result(partial: Partial<WatchResult>): WatchResult {
   return { status: 'ok', newCount: 0, totalCount: 0, newRecords: [], ...partial };
@@ -65,4 +65,17 @@ test('X-Cloud-Trace-Context からトレース ID を取る。無ければ undef
   assert.equal(requestIdFrom('abc123/456;o=1'), 'abc123');
   assert.equal(requestIdFrom(undefined), undefined);
   assert.equal(requestIdFrom(''), undefined);
+});
+
+test('応答の本文には応募者の一覧を入れず、状態と件数だけ返す', () => {
+  const body = responseBodyFor(
+    result({ status: 'ok', newCount: 1, totalCount: 5, newRecords: [{ key: 'k1', label: '山田 太郎' }] as WatchResult['newRecords'] }),
+  );
+  assert.deepEqual(body, { status: 'ok', newCount: 1, totalCount: 5 });
+  assert.equal('newRecords' in body, false);
+});
+
+test('失敗の応答の本文は状態と詳細を返す', () => {
+  const body = responseBodyFor(result({ status: 'error', detail: 'storageState がありません' }));
+  assert.deepEqual(body, { status: 'error', detail: 'storageState がありません', newCount: 0, totalCount: 0 });
 });
