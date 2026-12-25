@@ -43,6 +43,17 @@ function truncate(text: string | undefined): string | undefined {
   return text.length > DETAIL_MAX ? `${text.slice(0, DETAIL_MAX)}…` : text;
 }
 
+export type RunResponseBody = Omit<WatchResult, 'newRecords'>;
+
+/**
+ * HTTP の応答の本文。応募者の一覧（newRecords）は個人情報なので入れない。
+ * 呼び出し元の Cloud Scheduler は本文を使わず、新着は DB（applicant_watch_new_log）に残る。
+ */
+export function responseBodyFor(result: WatchResult): RunResponseBody {
+  const { newRecords: _omit, ...body } = result;
+  return body;
+}
+
 /** 監視の結果から構造化ログの 1 行を作る。応募者の一覧（newRecords）は個人情報なので出さない。 */
 export function logEntryFor(media: string, result: WatchResult, requestId?: string): RunLogEntry {
   if (result.status === 'ok') {

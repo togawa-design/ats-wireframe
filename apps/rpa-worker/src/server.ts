@@ -1,7 +1,7 @@
 import express from 'express';
 import { runWatcher } from './watcher-core';
 import { adapters } from './adapters';
-import { httpStatusFor, logEntryFor, logEntryForException, requestIdFrom, writeLog } from './run-outcome';
+import { httpStatusFor, logEntryFor, logEntryForException, requestIdFrom, responseBodyFor, writeLog } from './run-outcome';
 
 const app = express();
 const port = process.env.PORT || 8080;
@@ -20,7 +20,8 @@ app.post('/run/:media', async (req, res) => {
     // 媒体側の失敗（セッション切れ・storageState 無し・取得エラー）も 5xx で返す。
     // Cloud Run の 5xx の監視と Scheduler の実行結果で気づけるようにするため（run-outcome.ts）。
     writeLog(logEntryFor(adapter.slug, result, requestId));
-    res.status(httpStatusFor(result.status)).json(result);
+    // 応答の本文には応募者の一覧を入れない（個人情報。件数と状態だけ返す）
+    res.status(httpStatusFor(result.status)).json(responseBodyFor(result));
   } catch (err) {
     writeLog(logEntryForException(adapter.slug, err, requestId));
     res.status(500).json({ error: (err as Error).message });

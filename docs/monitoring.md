@@ -83,6 +83,7 @@
 |---|---|
 | 監査ログ(アプリ内蔵) | `AuditLog`テーブルに実装済み(`src/lib/audit-log.ts`、INSERT ONLY)。記録イベント: `login`, `logout`, `export`, `status_change`, `offer`, `acceptance`, `line_send`, `edit_applicant`, `document_export`(`staff_id`, `target_type/id`, `before/after_value`, `ip_address`を記録)。管理画面に一覧表示あり(`/masters/audit-logs`) |
 | 構造化ログ(ルール§3.2) | 2026-12-24実装(`apps/web/src/lib/security-log.ts`)。標準出力にJSON 1行(`severity`, `message`, `event`, `result`, `uid`(Staff IDのSHA-256先頭16桁), `reason`, `permission`, `targetType/Id`, `requestId`(Cloud Runのトレース), `ip`)。氏名・メール・トークンは出さない。記録するevent: `auth.failed`(理由: `invalid_token`/`email_missing`/`not_registered`/`inactive`/`session_invalid`/LIFFの`missing_token`・`invalid_liff_token`・`applicant_not_found`/LINE Webhookの`invalid_signature`)、`permission.denied`(`assert*`の拒否と、管理画面・分析・エクスポートAPIの権限チェック)、管理者操作の`staff.invited`/`staff.role_changed`/`staff.position_access_changed`/`staff.activated`/`staff.deactivated`、監査ログと同じ事象の`auth.login`/`auth.logout`/`data.exported`/`selection.*`/`line.sent`/`applicant.edited`。ログイン失敗は担当者が特定できないため`AuditLog`テーブルには入れず、構造化ログにだけ出す |
+| 構造化ログ(`apps/rpa-worker`) | 2026-12-25実装、同日本番にデプロイ(`apps/rpa-worker/src/run-outcome.ts`)。`POST /run/:media` の1回ごとに標準出力へJSON 1行。成功は`severity: INFO`・`event: rpa.watch.succeeded`(`media`, `newCount`, `totalCount`, `requestId`)。失敗は`severity: ERROR`・`event: rpa.watch.failed`(`reason`: `session_expired`/`error`/`exception`、`detail`はエラーメッセージを300文字までに切ったもの)。応募者の一覧(氏名などのラベル)はログに出さない。HTTPの応答の本文からも外した(コードは2026-12-25。本番は次のデプロイから。今の本番は媒体の監視が動いておらず、一覧は常に空)。新着はDBの`applicant_watch_new_log`に残る |
 | Cloud Audit Logs(データアクセス) | 要確認(有効化状況不明) |
 | アクセスログ(4xx/5xx集計) | 未確認・未整備と思われる |
 | CI/CDログ | GitHub Actions未導入(`.github/workflows`が存在しない)。デプロイ実施記録なし |
@@ -93,18 +94,18 @@
 
 | # | 内容 | 状況 |
 |---|---|---|
-| A1 | 5xx率急増 | 未実装 |
+| A1 | 5xx率急増 | **実装済み(kanshi)**。アラートポリシー「[kanshi] Cloud Run のエラー(5xx)急増」(Cloud Runの`request_count`のうち5xx、5分間の合計が2を超えたら通知。プロジェクト内の全Cloud Runが対象)。2026-12-25に有効・通知先1件を確認 |
 | A2 | 認証失敗急増 | 未実装(失敗ログは2026-12-24から`event=auth.failed`で出る。ログベースのメトリクスで集計可能) |
-| A3 | リクエスト急増 | 未実装 |
+| A3 | リクエスト急増 | **実装済み(kanshi)**。アラートポリシー「[kanshi] Cloud Run の呼び出し急増」(Cloud Runの`request_count`、5分間の合計が100を超えたら通知)。2026-12-25に有効・通知先1件を確認 |
 | A4 | Uptime | 未実装 |
 | A5 | IAM変更検知 | 未実装 |
 | A6 | Rulesデプロイ検知 | 未実装 |
 | A7 | Secret Manager異常アクセス | 未実装 |
-| A8 | Scheduler失敗検知 | 該当ジョブの有無含め要確認 |
+| A8 | Scheduler失敗検知 | 専用のアラートは無い。ジョブは`rpa-watch-mynavi`/`-kimisuka`/`-doda`の3つ(15分ごと、`attemptDeadline` 180秒、**再試行0回**(`retryConfig`未設定)、2026-12-24から一時停止中)。`rpa-worker`は媒体側の失敗を5xxで返すので(2026-12-25〜)、A1の5xxのアラートで拾える。3ジョブは同じ時刻に動くため、全部が失敗すると1回で5分間に3件となり通知される |
 | A9 | コスト異常 | 未実装 |
 | A10 | `allUsers`新規公開検知 | 未実装 |
 
-現時点でA1〜A10はすべて未実装。中央(kanshi)側の仕組みが整い次第、本プロジェクトを対象に組み込む。
+A1・A3はkanshiが入れたアラートポリシーで実装済み(2026-12-25確認)。残りは中央(kanshi)側の仕組みが整い次第、本プロジェクトを対象に組み込む。
 
 ## 8. 使用技術の台帳(§6.1) — 脆弱性発生時に「影響の有無」を即答するための一覧
 
@@ -130,18 +131,21 @@
 |---|---|
 | 言語/ランタイム | Node.js(ベースイメージ由来、固定バージョン要確認) |
 | コンテナベースイメージ | `mcr.microsoft.com/playwright:v1.48.0-jammy`(Ubuntu Jammy。Playwright公式イメージにタグ固定済み) |
-| フレームワーク | Express 4.21.0 |
-| ブラウザ自動化 | Playwright 1.48.0 |
-| DB接続 | `pg` 8.13.0 / `@google-cloud/cloud-sql-connector` 1.12.0 |
+| フレームワーク | Express 4.22.3 |
+| ブラウザ自動化 | Playwright 1.64.0(npm)。**ベースイメージ(1.48.0)と版がずれている**ため、ブラウザを起動する処理は本番で失敗するおそれがある。媒体の監視を再開する前にそろえる |
+| DB接続 | `pg` 8.23.1 / `@google-cloud/cloud-sql-connector` 1.13.2 |
 | シークレット | `@google-cloud/secret-manager` 5.6.0 |
+| 開発用 | TypeScript 5.9.3 / ts-node 10.9.2(テストは`node --test`) |
 | 実行基盤 | Cloud Run(`.env.example`に明記) |
 | PHP | **不使用** |
+
+版は`apps/rpa-worker/package-lock.json`の値(2026-12-25確認)。本番のイメージは`rpa-worker:fe69013`(2026-12-25デプロイ、リビジョン`rpa-worker-00003-q7x`)。
 
 ### 8.3 差分・要対応
 
 - `apps/web`・`apps/rpa-worker`とも本番の正確なNode.jsバージョン固定(Dockerfile/Cloud Run設定での明示)が未確認。EOL判定を速くするため、両方とも`engines.node`の明記とCloud Run側のランタイム設定確認を推奨
 - Dependabot: 2026-12-24に`.github/dependabot.yml`を追加し、`main`に取り込んで有効化(`apps/web`・`apps/rpa-worker`のnpmと、`apps/rpa-worker`のDockerイメージ。週次・月曜09:00 JST、PRの宛先は`develop`)。npmのメジャー版は自動PRにしない(書き換えが要ることがあるため計画して上げる)。`playwright`(npm)とPlaywrightのDockerイメージは版をそろえる必要があるので対象外にし、手動で同時に上げる。GitHub Actionsはワークフローが無いため対象外(追加時に足す)。secret scanning・push protectionは有効(2026-12-24確認)。Dependabotアラートとセキュリティアップデートは2026-12-24に有効化。**セキュリティアップデートのPRは既定ブランチ(`main`)宛てに来る**ため、閉じて同じ修正を`develop`で入れる運用にする
-- 脆弱性の対応(2026-12-25時点): 有効化した時点のアラートは97件(critical 6・high 45・medium 40・low 6)。Next.jsを16.4.6へ(#79)、マイナー・パッチの更新(#93・#59)、`npm audit fix`(lockfileのみ)で、`npm audit`の残りは`apps/web`が19件(high 5・moderate 14)、`apps/rpa-worker`が5件(moderate)。`apps/web`の残りは、ほぼ`prisma`(8へのメジャー版の更新が要る)と`firebase-tools`(16へのメジャー版の更新が要る。E2Eのエミュレーター用の開発ツール)の配下。ただし moderate の一部(`glob`・`rimraf`・`minimatch`・`gaxios`・`google-gax`系)は、本番で使う`firebase-admin`の配下(`@google-cloud/firestore`経由)にもある。rpa-workerの残りは`google-gax`系(`@google-cloud/secret-manager`のメジャー版の更新が要る)。本番で動いているrpa-workerへの反映は、次のデプロイ時
+- 脆弱性の対応(2026-12-25時点): 有効化した時点のアラートは97件(critical 6・high 45・medium 40・low 6)。Next.jsを16.4.6へ(#79)、マイナー・パッチの更新(#93・#59)、`npm audit fix`(lockfileのみ)で、`npm audit`の残りは`apps/web`が19件(high 5・moderate 14)、`apps/rpa-worker`が5件(moderate)。`apps/web`の残りは、ほぼ`prisma`(8へのメジャー版の更新が要る)と`firebase-tools`(16へのメジャー版の更新が要る。E2Eのエミュレーター用の開発ツール)の配下。ただし moderate の一部(`glob`・`rimraf`・`minimatch`・`gaxios`・`google-gax`系)は、本番で使う`firebase-admin`の配下(`@google-cloud/firestore`経由)にもある。rpa-workerの残りは`google-gax`系(`@google-cloud/secret-manager`のメジャー版の更新が要る)。本番で動いているrpa-workerには、2026-12-25のデプロイ(イメージ`rpa-worker:fe69013`)で反映した
 - GitHub Actions自体が未導入のため、CI/CDログという概念がまだ存在しない
 
 ## 9. バックアップ/復旧手順(RPO/RTO)
@@ -174,12 +178,12 @@
 | サービスアカウント・請求ラベルの棚卸し | 未実施 | 中 |
 | Dependabot導入 | 導入済み(2026-12-24)。アラート・セキュリティアップデートも有効。残りの脆弱性はメジャー版の更新(Prisma 8・firebase-tools 16・secret-manager)待ち(§8.3) | 中(残りのみ) |
 | 認証失敗/permission-deniedのログ記録 | 実装済み(2026-12-24、§6)。マスターの設定変更のevent記録は未対応 | 中(残りのみ) |
-| A1〜A10アラート | 全て未実装 | kanshi側の基盤整備待ち |
+| A1〜A10アラート | A1(5xx)・A3(呼び出し急増)はkanshiのアラートで実装済み(§7)。残りは未実装 | kanshi側の基盤整備待ち |
 | Cloud SQL PITR/バックアップ | **対応済み(2026-10-27)** | - |
 | Firebase Storageのオブジェクトバージョニング | 無効(2026-10-27確認)。応募書類の誤削除・上書きからの復旧手段なし | 高 |
 | パブリックIPの扱い(許可ネットワーク/Connector方式) | 確認済み(2026-12-24)。現構成では外せない(§9)。プライベートIP化は別途検討 | 中 |
 | `rpa-worker` の媒体storageState投入 | 未投入。DB障害(§11)は解消したが、媒体の監視は動いていない。Scheduler 3ジョブは投入まで一時停止中(2026-12-24〜) | 高(監視を動かすなら) |
-| `rpa-worker` が媒体側の失敗でも HTTP 200 を返す | コードは対応済み(2026-12-25、`apps/rpa-worker/src/run-outcome.ts`)。**本番は未デプロイ**。デプロイ後は、セッション切れを503、取得エラー(storageState無しを含む)・例外を500で返し、Cloud Runの5xxの監視とSchedulerの実行結果で気づける。あわせて構造化ログ(`event`: `rpa.watch.succeeded`/`rpa.watch.failed`、`reason`: `session_expired`/`error`/`exception`、`media`、件数。応募者の一覧は出さない)を出す。Scheduler 3ジョブの再開時に、5xxの監視のままにするか、`event=rpa.watch.failed`のログベースのアラートに切り替えるか(kanshiへの依頼)を決める | 中 |
+| `rpa-worker` が媒体側の失敗でも HTTP 200 を返す | 対応済み(2026-12-25、`apps/rpa-worker/src/run-outcome.ts`)。同日本番にデプロイ(リビジョン`rpa-worker-00003-q7x`、戻し先は`rpa-worker-00002-bwv`)。セッション切れを503、取得エラー(storageState無しを含む)・例外を500で返し、Cloud Runの5xxの監視とSchedulerの実行結果で気づける。あわせて構造化ログ(`event`: `rpa.watch.succeeded`/`rpa.watch.failed`、`reason`: `session_expired`/`error`/`exception`、`media`、件数。応募者の一覧は出さない)を出す。HTTPの応答の本文からも応募者の一覧を外した(状態と件数だけ返す。本番は次のデプロイから)。Schedulerの再試行は0回なので、5xxにしても同じ処理が繰り返されることはない。Scheduler 3ジョブの再開時に、5xxの監視のままにするか、`event=rpa.watch.failed`のログベースのアラートに切り替えるか(kanshiへの依頼)を決める | 済(残りは再開時の判断) |
 | 本番実行基盤の確定(Cloud Run vs App Hosting) | 未確定 | 中 |
 | ATS本体(apps/web)の本番マイグレーション未実施 | 未着手(§9参照) | 本番投入前に要対応 |
 | `docs/security/advisories.md`(脆弱性判定ログ) | 未作成 | 本件(PHP脆弱性)を機に次に作成予定 |
