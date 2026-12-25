@@ -1,6 +1,6 @@
 # ADR-0001: 依存パッケージのメジャー版の更新
 
-- 状態: 提案（小川さんの承認待ち）
+- 状態: 承認済み（2026-12-25、小川さん）
 - 調査日: 2026-12-25。版・監査の件数はこの日の値
 
 ## 決定
@@ -28,7 +28,7 @@ apps/rpa-worker は、secret-manager 8.1.1 で 5 件 → 0 件です。Dependabo
 
 - Dependabot はメジャー版を自動の PR にしない設定で、計画して上げる
 - `npm audit fix`（メジャー版を上げない修正）で直るものは 0 件
-- apps/web は本番未稼働。apps/rpa-worker は稼働しているが、媒体の監視は止めている
+- apps/web・apps/rpa-worker とも、まだ業務では使っていない（PoC の段階）
 - [Prisma の公式の方針](https://www.prisma.io/docs/orm/versioning-and-support): 6 系は 2026-11-19 から修正なし。7 系は 2028-06-22 まで不具合と脆弱性を修正。8 系が最新（8.0.1 は 2026-12-22 公開）
 
 ## 脆弱性は実際に当たるか
@@ -46,7 +46,7 @@ apps/rpa-worker は、secret-manager 8.1.1 で 5 件 → 0 件です。Dependabo
 ## 理由（順序と時期）
 
 - **firebase-tools を先に**: 本番に影響せず、high のアラートが一番多く消える
-- **secret-manager を次に**: 監視を止めている間なら、デプロイで不具合が出ても取りこぼしが増えない
+- **secret-manager を次に**: 媒体の監視を業務で使い始める前なら、デプロイで不具合が出ても業務に響かない
 - **Prisma は 8 ではなく 7**
   - 8 は[クエリの書き方が全面的に変わる](https://www.prisma.io/docs/orm/coming-from-prisma-orm-7)。このリポジトリではテスト以外の 52 ファイル（クエリ呼び出し約 150 か所）と、Prisma をモックするテスト 29 ファイルが対象
   - 8 は公開から 3 日。7 は 2028-06-22 まで修正が出る
