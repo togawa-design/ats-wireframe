@@ -196,11 +196,19 @@ Node の版を変える必要はありません。間接の依存すべての en
   - `pgbouncer` は Prisma 6 のエンジン向けの指定なので外す。`connection_limit` は接続数の上限として引き継ぐ（既定は 10）
   - 空きの接続を待つ時間の上限を 5 秒にする（pg の既定は無制限）。接続を 1 本に絞って、2 本目が 5 秒で失敗することを確かめた
   - TLS の検証を緩める指定は足さない
+  - 本番で、ソケットでもループバックでもない相手に TCP でつなぐときは、証明書を検証する `sslmode` を必須にする（無い・`disable`・`no-verify` なら止める）。pg は `sslmode` が無いと平文でつなぐため（Prisma 6 の既定は `prefer`）
+  - Prisma 6 だけの指定（`connect_timeout`・`pool_timeout`・`socket_timeout`・`statement_cache_size`・`sslaccept`・`sslidentity`）は、黙って効かなくなるので、名前だけを挙げて止める。`sslcert` は意味が変わる（pg ではクライアント証明書。CA は `sslrootcert`）
+  - 接続先の URL が読めないときは、入力（パスワード）を含まないエラーにする
 - アプリの `prisma` は、最初に使うときにクライアントを作る。読み込んだだけでは `DATABASE_URL` を要求しない（Prisma 6 と同じ振る舞い。DB に触れない単体テストやビルドを止めない）
-- E2E の DB の接続先を `e2e/database-url.ts` に固定し、seed・アプリの両方に渡す。シェルや `.env` の `DATABASE_URL` は使わない（開発用・本番の DB に書き込まないため）。別の DB で動かすときは `E2E_DATABASE_URL` で差し替える
+- E2E の DB の接続先を `e2e/database-url.ts` に固定し、seed・アプリの両方に渡す。シェルや `.env` の `DATABASE_URL` は使わない（開発用・本番の DB に書き込まないため）。別の DB で動かすときは `E2E_DATABASE_URL` で差し替える。E2E の seed は、接続先がローカル（localhost）でなければ止まる
 - `pretest:e2e` に `prisma generate` を足す。`build` には足さない（`prisma generate` は `DATABASE_URL` を要求するため。今はデプロイの仕組みがないので、作るときに決める）
 
 ## 確かめていないこと
 
-- 本番の接続文字列の形（Cloud SQL への接続のしかた・TLS）が adapter で使えるか。apps/web を本番に初めて出すときに確かめる
+- 本番の接続文字列の形（Cloud SQL への接続のしかた・TLS）が adapter で使えるか。apps/web を本番に初めて出すときに確かめる。そのとき次も決める
+  - 接続数の上限（`connection_limit` × インスタンス数の上限が、rpa-worker と合わせて DB の上限を超えないこと）
+  - DB 側で暗号化を必須にするか（kanshi に依頼）
+  - デプロイでは `npm ci` で lockfile どおりに入れる（overrides の版を固定するため）
+  - 本番イメージに Prisma の CLI 一式が入る（`@prisma/client` が `prisma` を peer 依存にしているため）。Next.js の standalone 出力などで、実行に要らないものを含めない構成にするか
+- `prisma migrate deploy` は Prisma の別のエンジンで接続するので、TLS の扱いがアプリと違う。migrate が通っても、アプリが安全につながる確認にはならない
 - 間接の依存すべての engines

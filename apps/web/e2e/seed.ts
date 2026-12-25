@@ -2,7 +2,21 @@
 import { createPrismaClient } from "../src/lib/prisma-client-factory";
 import { E2E_STAFF_EMAIL } from "./global-setup";
 
-const prisma = createPrismaClient();
+// 書き込み先がローカルの DB であることを確かめる。共有の DB や、プロキシ経由の本番に
+// 管理者のテスト用スタッフを作らないため（直接 `npx tsx e2e/seed.ts` を実行したときも含む）。
+const target = process.env.DATABASE_URL ?? "";
+const host = (() => {
+  try {
+    return new URL(target).hostname;
+  } catch {
+    return "";
+  }
+})();
+if (!["localhost", "127.0.0.1", "[::1]"].includes(host)) {
+  throw new Error("E2E の seed はローカルの DB（localhost）にだけ書き込みます。DATABASE_URL の接続先を確かめてください");
+}
+
+const prisma = createPrismaClient(target);
 
 async function main() {
   await prisma.staff.upsert({

@@ -11,6 +11,39 @@ export const CONNECTION_TIMEOUT_MS = 5_000;
 /** 使っていない接続を閉じるまでの時間（ミリ秒） */
 export const IDLE_TIMEOUT_MS = 10_000;
 
+/**
+ * Prisma 6 のエンジンだけが解釈し、pg では効かない（または意味が変わる）指定。
+ * 黙って無視されると、設定したつもりの制限や TLS の指定が無効になるので、あれば止める。
+ */
+export const UNSUPPORTED_PRISMA6_PARAMS = [
+  "connect_timeout",
+  "pool_timeout",
+  "socket_timeout",
+  "statement_cache_size",
+  "sslaccept",
+  "sslidentity",
+] as const;
+
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/**
+ * 本番で、ソケットでもループバックでもない相手に TCP でつなぐときは、暗号化を必須にする。
+ * pg は sslmode が無いと平文でつなぐ（Prisma 6 の既定は prefer だった）。
+ * disable・no-verify（暗号化しない／証明書を検証しない）も本番では受け付けない。
+ */
+function assertEncryptedInProduction(url: URL): void {
+  if (process.env.NODE_ENV !== "production") return;
+  const viaSocket = url.searchParams.get("host")?.startsWith("/") ?? false;
+  if (viaSocket || LOOPBACK_HOSTS.has(url.hostname)) return;
+  const sslmode = url.searchParams.get("sslmode");
+  if (!sslmode || sslmode === "disable" || sslmode === "no-verify") {
+    throw new Error(
+      "本番で DB に TCP でつなぐときは、DATABASE_URL に証明書を検証する sslmode（verify-full など）を指定してください。" +
+        "Cloud SQL では Unix ソケット（?host=/cloudsql/...）か Auth Proxy を使います"
+    );
+  }
+}
+
 export type PgConnectionOptions = {
   connectionString: string;
   max: number;
@@ -24,10 +57,27 @@ export type PgConnectionOptions = {
  * - `schema`: pg は解釈しないので外し、adapter の schema の指定に移す
  * - `pgbouncer`: Prisma 6 のエンジン向けの指定。pg には意味がないので外す
  * - `connection_limit`: 接続数の上限として使い、URL からは外す
+ * - Prisma 6 だけの指定（UNSUPPORTED_PRISMA6_PARAMS）があれば止める
+ * - 本番で TCP（ソケット・ループバック以外）なら、証明書を検証する sslmode を必須にする
  * それ以外（sslmode・host など）はそのまま pg に渡す。TLS の検証を緩める指定は足さない。
+ * 注意: sslcert は、Prisma 6 ではサーバーの CA、pg ではクライアント証明書を指す。CA は sslrootcert に書く。
  */
 export function toPgConnectionOptions(databaseUrl: string): PgConnectionOptions {
-  const url = new URL(databaseUrl);
+  let url: URL;
+  try {
+    url = new URL(databaseUrl);
+  } catch {
+    // URL の TypeError は入力（パスワードを含む）をそのまま持つので、元のエラーを投げない
+    throw new Error(
+      "DATABASE_URL を URL として読めません（パスワードの記号は URL エンコードする。ホストは空にせず、Unix ソケットは ?host= で指定する）"
+    );
+  }
+  const unsupported = UNSUPPORTED_PRISMA6_PARAMS.filter((name) => url.searchParams.has(name));
+  if (unsupported.length > 0) {
+    // 値（パスワードなどが紛れうる）は出さず、指定の名前だけを挙げる
+    throw new Error(`DATABASE_URL の次の指定は Prisma 7（pg）では効きません: ${unsupported.join(", ")}`);
+  }
+  assertEncryptedInProduction(url);
   const schema = url.searchParams.get("schema") || undefined;
   const limit = Number(url.searchParams.get("connection_limit"));
   url.searchParams.delete("schema");
