@@ -2,7 +2,7 @@ import { Pool } from 'pg';
 
 // Cloud Run上では Cloud SQL Auth Proxy のUnixソケット経由で接続する。
 // ローカル開発時は DATABASE_URL をそのまま使う。
-const instanceConnectionName = process.env.INSTANCE_CONNECTION_NAME; // 例: fujiarte-ats:asia-northeast1:fujiarte-ats-db
+const instanceConnectionName = process.env.INSTANCE_CONNECTION_NAME; // 形式: <プロジェクト>:<リージョン>:<インスタンス>
 
 export const pool = new Pool(
   instanceConnectionName

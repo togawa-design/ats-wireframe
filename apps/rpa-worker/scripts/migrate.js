@@ -4,10 +4,17 @@ const path = require('path');
 const { Connector } = require('@google-cloud/cloud-sql-connector');
 const { Client } = require('pg');
 
+// 接続先は環境変数 INSTANCE_CONNECTION_NAME（<プロジェクト>:<リージョン>:<インスタンス>）で渡す。
+// このリポジトリは公開されているため、インスタンス名をコードに書かない。
+const instanceConnectionName = process.env.INSTANCE_CONNECTION_NAME;
+
 (async () => {
+  if (!instanceConnectionName) {
+    throw new Error('環境変数 INSTANCE_CONNECTION_NAME を設定してください（<プロジェクト>:<リージョン>:<インスタンス>）');
+  }
   const connector = new Connector();
   const clientOpts = await connector.getOptions({
-    instanceConnectionName: 'fujiarte-ats:asia-northeast1:fujiarte-ats-db',
+    instanceConnectionName,
     ipType: 'PUBLIC',
   });
 
