@@ -45,7 +45,7 @@
     "dotenv": "^18.0.10",
     "eslint": "^9",
     "eslint-config-next": "16.5.3",
-    "firebase-tools": "^15.40.0",
+    "firebase-tools": "^16.0.1",
     "prisma": "^6.19.3",
     "tailwindcss": "^4",
     "tsx": "^4.23.16",
