@@ -1,7 +1,7 @@
 // ローカル開発用の初期データ投入。本番(Cloud SQL)への投入は別途レビューの上で実行する。
-import { PrismaClient } from "../src/generated/prisma/client";
+import { createPrismaClient } from "../src/lib/prisma-client-factory";
 
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 
 const REQUIRED_MEDIA: { name: string; sync_type: "csv" | "api"; cost?: number }[] = [
   { name: "マイナビ", sync_type: "csv" },

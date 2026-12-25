@@ -9,7 +9,7 @@
     "lint": "eslint",
     "test": "vitest run",
     "test:watch": "vitest",
-    "pretest:e2e": "docker compose -f e2e/docker-compose.yml up -d --wait && DATABASE_URL=\"postgresql://postgres:postgres@localhost:5433/ats_e2e?schema=public\" npx prisma migrate deploy",
+    "pretest:e2e": "docker compose -f e2e/docker-compose.yml up -d --wait && DATABASE_URL=\"postgresql://postgres:postgres@localhost:5433/ats_e2e?schema=public\" npx prisma migrate deploy && DATABASE_URL=\"postgresql://postgres:postgres@localhost:5433/ats_e2e?schema=public\" npx prisma generate",
     "test:e2e": "FIREBASE_AUTH_EMULATOR_HOST=localhost:9099 FIREBASE_STORAGE_EMULATOR_HOST=localhost:9199 npx firebase emulators:exec --project fujiarte-ats-e2e --only auth,storage \"playwright test\"",
     "posttest:e2e": "docker compose -f e2e/docker-compose.yml down"
   },
@@ -17,7 +17,8 @@
     "@dnd-kit/core": "^6.3.1",
     "@line/bot-sdk": "^11.5.0",
     "@line/liff": "^2.32.1",
-    "@prisma/client": "^6.19.3",
+    "@prisma/adapter-pg": "7.10.1",
+    "@prisma/client": "7.10.1",
     "class-variance-authority": "^0.7.1",
     "cn": "^0.5.2",
     "csv-parse": "^7.0.3",
@@ -46,12 +47,16 @@
     "eslint": "^9",
     "eslint-config-next": "16.5.3",
     "firebase-tools": "^16.0.1",
-    "prisma": "^6.19.3",
+    "prisma": "7.10.1",
     "tailwindcss": "^4",
     "tsx": "^4.23.16",
     "typescript": "^5",
     "vite-tsconfig-paths": "^6.1.1",
     "vitest": "^5.1.2",
     "vitest-mock-extended": "^5.1.1"
+  },
+  "overrides": {
+    "effect": "^3.22.1",
+    "mysql2": "^3.25.0"
   }
 }

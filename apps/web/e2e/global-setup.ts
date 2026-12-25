@@ -3,6 +3,7 @@ import path from "node:path";
 import { chromium, request, type FullConfig } from "@playwright/test";
 import { getApps, initializeApp } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
+import { E2E_DATABASE_URL } from "./database-url";
 
 export const E2E_STAFF_EMAIL = "e2e-staff@fujiarte.local";
 export const AUTH_STATE_PATH = path.join(__dirname, ".auth", "staff.json");
@@ -26,7 +27,12 @@ export default async function globalSetup(config: FullConfig) {
     );
   }
 
-  execSync("npx tsx e2e/seed.ts", { cwd: __dirname + "/..", stdio: "inherit" });
+  // seed の書き込み先は E2E 用の DB に固定する（シェルの DATABASE_URL を引き継がない）
+  execSync("npx tsx e2e/seed.ts", {
+    cwd: __dirname + "/..",
+    stdio: "inherit",
+    env: { ...process.env, DATABASE_URL: E2E_DATABASE_URL },
+  });
 
   const adminApp = getApps().length
     ? getApps()[0]

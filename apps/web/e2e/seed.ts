@@ -1,8 +1,8 @@
 // E2E専用の最小シード。テスト用Staff以外のマスターデータは各specが必要に応じて作る。
-import { PrismaClient } from "../src/generated/prisma/client";
+import { createPrismaClient } from "../src/lib/prisma-client-factory";
 import { E2E_STAFF_EMAIL } from "./global-setup";
 
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 
 async function main() {
   await prisma.staff.upsert({

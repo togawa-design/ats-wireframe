@@ -16,7 +16,15 @@ beforeEach(async () => {
   // あるため、実際にモックが登録されている場合だけリセットする。
   const { prisma } = await import("@/lib/prisma");
   const maybeMock = prisma as unknown as DeepMockProxy<PrismaClient>;
-  if (typeof maybeMock.$transaction === "function" && "mockReset" in maybeMock.$transaction) {
+  let transaction: unknown;
+  try {
+    transaction = maybeMock.$transaction;
+  } catch {
+    // モックしていない本物の prisma は、最初に触れたときに DATABASE_URL を要求して例外を投げる
+    // （src/lib/prisma.ts）。単体テストには接続先が無いので、モックでないと分かればリセットは要らない。
+    return;
+  }
+  if (typeof transaction === "function" && "mockReset" in transaction) {
     mockReset(maybeMock);
   }
 });

@@ -31,13 +31,15 @@ E2Eは2階層で運用する。
   4. 本番と同じ `/api/auth/session` にPOSTしてセッションCookieを発行
   という手順でログイン済み状態を作る。バイパスするのは「Googleの画面」だけで、アプリ側の認証ロジック自体は本番同様にテストされる。
 - **DB**: 本番のCloud SQLは絶対に使わない。`e2e/docker-compose.yml` でローカルPostgresを都度起動し、マイグレーション+シードを流してから実行する。
+  - 接続先は `e2e/database-url.ts` に固定している。シェルや `.env` の `DATABASE_URL` は使わない（seed が開発用・本番の DB に書き込まないため）。別の使い捨ての DB で動かすときだけ `E2E_DATABASE_URL` で差し替える。
 - 実行: `npm run test:e2e`（Docker起動 → マイグレーション → Firebase Emulator起動 → Playwright実行 → Docker停止、まで一括）
 
 ### 実行環境について
 
 - `firebase-tools` 16 は Node 22.12 以上で動く（依存の superstatic 12 が `^22.12.0 || 24 || 26` を要求する）。
 - Firebase Emulator は Java 25 以上が要る（firebase-tools 16 から。古い Java では起動しない）。macOS では `brew install openjdk@25` で入れ、E2E を動かすシェルで `PATH="$(brew --prefix openjdk@25)/bin:$PATH" npm run test:e2e` のように Java 25 を先に見つかるようにする。
-- ローカルでDockerが使えない場合、`npx prisma dev` で代替の使い捨てPostgresを起動して動作確認できる（本番運用の構成ではないため、CIでは必ずDocker Composeを使うこと）。
+- ローカルでDockerが使えない場合、`npx prisma dev` で代替の使い捨てPostgresを起動し、その接続先を `E2E_DATABASE_URL` に入れて動作確認できる（本番運用の構成ではないため、CIでは必ずDocker Composeを使うこと）。
+- Prisma 7 は `.env` を自動で読まず、クライアントの生成も自動ではない。`npm ci` のあとや `prisma/schema.prisma` を変えたあとは、`DATABASE_URL` を設定して `npx prisma generate` を実行する（`npm run test:e2e` は前処理で生成する）。
 
 ## 今後の課題（未着手）
 
