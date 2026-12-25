@@ -35,7 +35,8 @@ E2Eは2階層で運用する。
 
 ### 実行環境について
 
-- `firebase-tools` は Node >=24.12 を要求する（`package.json` の `engines` 警告が出るが動作はする）。CI/ローカルの実行環境を合わせる場合はNodeのアップグレードを検討する。
+- `firebase-tools` 16 は Node 22.12 以上で動く（依存の superstatic 12 が `^22.12.0 || 24 || 26` を要求する）。
+- Firebase Emulator は Java 25 以上が要る（firebase-tools 16 から。古い Java では起動しない）。macOS では `brew install openjdk@25` で入れ、E2E を動かすシェルで `PATH="$(brew --prefix openjdk@25)/bin:$PATH" npm run test:e2e` のように Java 25 を先に見つかるようにする。
 - ローカルでDockerが使えない場合、`npx prisma dev` で代替の使い捨てPostgresを起動して動作確認できる（本番運用の構成ではないため、CIでは必ずDocker Composeを使うこと）。
 
 ## 今後の課題（未着手）
