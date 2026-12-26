@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getApplicantFromRequest } from "@/lib/mypage-auth";
 import { uploadApplicantFile } from "@/lib/firebase/storage";
+import { matchesSignature } from "@/lib/file-signature";
 
 const MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024;
 const ALLOWED_CONTENT_TYPES: Record<"resume" | "photo", string[]> = {
@@ -35,13 +36,20 @@ export async function POST(request: Request) {
       { status: 400 }
     );
   }
+  if (!(await matchesSignature(file, kind === "resume" ? "pdf" : "jpeg"))) {
+    return NextResponse.json(
+      { error: kind === "resume" ? "PDFファイルを選択してください" : "JPG画像を選択してください" },
+      { status: 400 }
+    );
+  }
 
-  const url = await uploadApplicantFile(applicant.id, kind, file);
+  // 非公開で保存し、DB にはオブジェクトのパスを入れる。応募者には保存先を返さない
+  const path = await uploadApplicantFile(applicant.id, kind, file);
 
   await prisma.applicant.update({
     where: { id: applicant.id },
-    data: kind === "resume" ? { resume_url: url } : { photo_url: url },
+    data: kind === "resume" ? { resume_url: path } : { photo_url: path },
   });
 
-  return NextResponse.json({ url });
+  return NextResponse.json({ ok: true, submitted: true });
 }

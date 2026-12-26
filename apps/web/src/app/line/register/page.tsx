@@ -38,11 +38,13 @@ function LineRegisterContent() {
           return;
         }
 
-        const profile = await liff.getProfile();
+        // UserId はサーバーが ID トークンを検証して決める（ここからは送らない）
+        const idToken = liff.getIDToken();
+        if (!idToken) throw new Error("LINEログインの情報が取れませんでした");
         const res = await fetch("/api/line/register", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ token, lineUserId: profile.userId }),
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${idToken}` },
+          body: JSON.stringify({ token }),
         });
         if (!res.ok) {
           const body = await res.json().catch(() => ({}));

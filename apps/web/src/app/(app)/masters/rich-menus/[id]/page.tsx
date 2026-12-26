@@ -79,7 +79,7 @@ export default async function RichMenuDetailPage({
               value={
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
-                  src={richMenu.image_url}
+                  src={`/api/files/rich-menus/${richMenu.id}`}
                   alt={richMenu.name}
                   className="max-w-md rounded-md border border-border"
                 />

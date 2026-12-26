@@ -24,11 +24,17 @@ vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 const prismaMock = prisma as unknown as DeepMockProxy<PrismaClient>;
 const mockStaff = { id: "staff-1", role: "admin" } as never;
 
+// 先頭のバイトも確かめるので、中身は種類どおりの署名で始める
+function fileWith(signature: number[], name: string, type: string, size: number) {
+  const bytes = new Uint8Array(size);
+  bytes.set(signature.slice(0, size));
+  return new File([bytes], name, { type });
+}
 function pdfFile(name = "es.pdf", size = 100) {
-  return new File([new Uint8Array(size)], name, { type: "application/pdf" });
+  return fileWith([0x25, 0x50, 0x44, 0x46, 0x2d], name, "application/pdf", size);
 }
 function jpgFile(name = "photo.jpg", size = 100) {
-  return new File([new Uint8Array(size)], name, { type: "image/jpeg" });
+  return fileWith([0xff, 0xd8, 0xff], name, "image/jpeg", size);
 }
 
 function buildForm(kind: string, file?: File) {
@@ -83,6 +89,19 @@ describe("uploadApplicantDocument", () => {
     await expect(
       uploadApplicantDocument("applicant-1", buildForm("resume", jpgFile()))
     ).rejects.toThrow("PDFファイルを選択してください");
+  });
+
+  it.each([
+    ["resume", "application/pdf", "PDFファイルを選択してください"],
+    ["photo", "image/jpeg", "JPG画像を選択してください"],
+  ])("%s: 申告は %s でも中身が違えば、保存も更新もしない", async (kind, type, message) => {
+    vi.mocked(getCurrentStaff).mockResolvedValue(mockStaff);
+    vi.mocked(uploadApplicantFile).mockClear();
+    const file = new File(["<script></script>"], "x", { type });
+
+    await expect(uploadApplicantDocument("applicant-1", buildForm(kind, file))).rejects.toThrow(message);
+    expect(uploadApplicantFile).not.toHaveBeenCalled();
+    expect(prismaMock.applicant.update).not.toHaveBeenCalled();
   });
 
   it("有効なPDFならアップロードしresume_urlを更新する", async () => {

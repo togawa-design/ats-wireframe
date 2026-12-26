@@ -74,13 +74,21 @@ export async function issueLineRegistrationToken(applicantId: string) {
   assertCanManage(staff);
 
   const token = randomBytes(32).toString("hex");
-  await prisma.lineRegistrationToken.create({
-    data: {
-      token,
-      applicant_id: applicantId,
-      expires_at: new Date(Date.now() + LINE_TOKEN_EXPIRES_IN_MS),
-    },
-  });
+  const now = new Date();
+  // 発行し直したら、前に発行した未使用のリンクは使えなくする（誤って渡したリンクを残さない）
+  await prisma.$transaction([
+    prisma.lineRegistrationToken.updateMany({
+      where: { applicant_id: applicantId, used_at: null },
+      data: { used_at: now },
+    }),
+    prisma.lineRegistrationToken.create({
+      data: {
+        token,
+        applicant_id: applicantId,
+        expires_at: new Date(now.getTime() + LINE_TOKEN_EXPIRES_IN_MS),
+      },
+    }),
+  ]);
 
   revalidatePath("/applicants");
 }

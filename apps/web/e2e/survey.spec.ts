@@ -56,7 +56,10 @@ test("アンケートを作成・公開・送信でき、LIFF経由の回答が�
   const url = await linkCode.getAttribute("title");
   const token = new URL(url!).searchParams.get("token");
 
-  const registerRes = await request.post("/api/line/register", { data: { token, lineUserId } });
+  const registerRes = await request.post("/api/line/register", {
+    headers: { Authorization: `Bearer e2e:${lineUserId}` },
+    data: { token },
+  });
   expect(registerRes.ok()).toBeTruthy();
 
   const authHeader = { Authorization: `Bearer e2e:${lineUserId}` };

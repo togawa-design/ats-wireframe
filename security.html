@@ -92,7 +92,7 @@
 <div class="page">
   <h1>新卒採用管理システム（ATS）セキュリティ設計書</h1>
   <div class="meta">
-    <span>v0.1</span>
+    <span>v0.2</span>
     <span>2026-07-21</span>
     <span>ステータス：設計中</span>
   </div>
@@ -377,8 +377,9 @@
               許可拡張子: <code>.pdf / .jpg / .jpeg / .png</code> のみ。<br>
               MIMEタイプ検証: Content-Type ヘッダーではなく、ファイルのマジックバイトで検証。<br>
               最大サイズ: 10MB（PDF）/ 5MB（画像）。<br>
-              Firebase Storage Rules で認証済みユーザーのみアップロード可。<br>
-              保存パス: <code>/resumes/{applicant_id}/{timestamp}_{filename}</code>（予測困難なパスに保存）。
+              保存と配信（2026-12-26 小川さん決定）: アップロードはサーバー（Admin SDK）だけが行い、ファイルは公開せずに保存する。画面には、ログインしていてその応募者を見てよいスタッフにだけ、権限を確かめるサーバーの経路から渡す。書類を開いた記録は監査ログ（<code>document_export</code>）に残す。<br>
+              例外: 応募者へ送る LINE の画像は、LINE のサーバーが取りに来るため、推測できない乱数の名前の URL から認証なしで渡す。バケットに「誰でも読める」設定は付けない。<br>
+              保存パス: <code>applicants/{applicant_id}/…</code>（書類）・<code>line-messages/{applicant_id}/…</code>（届いた画像）など。
             </td>
           </tr>
           <tr>
@@ -601,19 +602,10 @@
 
     <div class="section">
       <h2>Firebase Security Rules（Storage）</h2>
+      <p>ブラウザから Storage へ直接は読み書きしない（読み書きはサーバーの Admin SDK だけ）。そのため、クライアント向けは全面拒否にする（<code>apps/web/storage.rules</code>）。ファイルの受け渡しは「ファイルアップロード」の行を参照。</p>
       <pre>rules_version = '2';
 service firebase.storage {
   match /b/{bucket}/o {
-    // 履歴書・添付ファイル: 認証済みスタッフのみ読み書き可
-    match /resumes/{applicantId}/{fileName} {
-      allow read:  if request.auth != null;
-      allow write: if request.auth != null
-                   && request.resource.size < 10 * 1024 * 1024   // 10MB上限
-                   && request.resource.contentType.matches('application/pdf|image/.*');
-      allow delete: if request.auth.token.role == 'admin'
-                    || request.auth.token.role == 'recruiter';
-    }
-    // それ以外は全拒否
     match /{allPaths=**} {
       allow read, write: if false;
     }
@@ -799,6 +791,10 @@ service firebase.storage {
       <table>
         <thead><tr><th style="width:100px;">日付</th><th style="width:60px;">Ver</th><th>変更内容</th></tr></thead>
         <tbody>
+          <tr>
+            <td>2026-12-26</td><td>v0.2</td>
+            <td>ファイルの保存と配信を実装に合わせた（公開せずに保存し、権限を確かめるサーバーの経路から渡す。送る LINE の画像の例外）。Storage Rules を実際の全面拒否に直した。</td>
+          </tr>
           <tr>
             <td>2026-07-21</td><td>v0.1</td>
             <td>初版作成。脅威モデル・認証認可・通信API保護・データ保護・監査ログ・インフラ設定・インシデント対応を網羅。</td>

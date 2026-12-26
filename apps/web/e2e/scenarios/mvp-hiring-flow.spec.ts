@@ -33,7 +33,8 @@ test("採用担当者がエントリー受付からLINE連携・選考進行・�
   const url = await applicantRow.locator("code").getAttribute("title");
   const token = new URL(url!).searchParams.get("token");
   const registerRes = await request.post("/api/line/register", {
-    data: { token, lineUserId: `Ue2escenario${Date.now()}` },
+    headers: { Authorization: `Bearer e2e:Ue2escenario${Date.now()}` },
+    data: { token },
   });
   expect(registerRes.ok()).toBeTruthy();
   await page.reload();

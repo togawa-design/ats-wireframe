@@ -98,4 +98,40 @@ describe("GET /api/mypage/me", () => {
     expect(body.steps).toEqual([]);
     expect(body.school_name).toBeNull();
   });
+
+  it.each([
+    ["両方とも未提出", null, null, false, false],
+    ["書類だけ提出", "applicants/a/resume-1.pdf", null, true, false],
+    ["写真だけ提出", null, "applicants/a/photo-1.jpg", false, true],
+    [
+      "以前の公開 URL が残っている",
+      "https://storage.googleapis.com/b/applicants/a/resume-0.pdf",
+      "https://storage.googleapis.com/b/applicants/a/photo-0.jpg",
+      true,
+      true,
+    ],
+  ])("%s: 提出済みかどうかだけを返し、保存先を返さない", async (_label, resume, photo, hasResume, hasPhoto) => {
+    vi.mocked(verifyLiffIdToken).mockResolvedValue("U123");
+    prismaMock.applicant.findUnique.mockResolvedValue({
+      id: "applicant-3",
+      last_name: "山田",
+      first_name: "太郎",
+      department: null,
+      phone: null,
+      resume_url: resume,
+      photo_url: photo,
+      school: null,
+      selection: null,
+    } as never);
+
+    const res = await GET(makeRequest("Bearer good-token"));
+    const text = await res.text();
+    const body = JSON.parse(text);
+
+    expect(body.resume_submitted).toBe(hasResume);
+    expect(body.photo_submitted).toBe(hasPhoto);
+    expect(body).not.toHaveProperty("resume_url");
+    expect(body).not.toHaveProperty("photo_url");
+    expect(text).not.toContain("applicants/");
+  });
 });

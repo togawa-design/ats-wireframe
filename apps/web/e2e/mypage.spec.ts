@@ -27,7 +27,8 @@ test("マイページAPIで選考状況確認・プロフィール編集・書�
   const token = new URL(url!).searchParams.get("token");
 
   const registerRes = await request.post("/api/line/register", {
-    data: { token, lineUserId },
+    headers: { Authorization: `Bearer e2e:${lineUserId}` },
+    data: { token },
   });
   expect(registerRes.ok()).toBeTruthy();
 
@@ -40,7 +41,8 @@ test("マイページAPIで選考状況確認・プロフィール編集・書�
   expect(me.first_name).toBe(firstName);
   expect(me.steps.length).toBeGreaterThan(0);
   expect(me.steps[0].status).toBe("current");
-  expect(me.resume_url).toBeNull();
+  expect(me.resume_submitted).toBe(false);
+  expect(me).not.toHaveProperty("resume_url");
 
   const profileRes = await request.post("/api/mypage/profile", {
     headers: authHeader,
@@ -61,10 +63,10 @@ test("マイページAPIで選考状況確認・プロフィール編集・書�
   });
   expect(uploadRes.ok()).toBeTruthy();
   const uploadBody = await uploadRes.json();
-  expect(uploadBody.url).toBeTruthy();
+  expect(uploadBody).toEqual({ ok: true, submitted: true });
 
   const meAfterRes = await request.get("/api/mypage/me", { headers: authHeader });
   const meAfter = await meAfterRes.json();
   expect(meAfter.phone).toBe("090-1234-5678");
-  expect(meAfter.resume_url).toBe(uploadBody.url);
+  expect(meAfter.resume_submitted).toBe(true);
 });

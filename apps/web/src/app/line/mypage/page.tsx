@@ -10,8 +10,8 @@ type MyPageData = {
   school_name: string | null;
   department: string | null;
   phone: string | null;
-  resume_url: string | null;
-  photo_url: string | null;
+  resume_submitted: boolean;
+  photo_submitted: boolean;
   steps: Step[];
 };
 
@@ -112,9 +112,8 @@ export default function MyPage() {
         const body = await res.json().catch(() => ({}));
         throw new Error(body.error ?? "アップロードに失敗しました");
       }
-      const body = (await res.json()) as { url: string };
       setData((prev) =>
-        prev ? { ...prev, [kind === "resume" ? "resume_url" : "photo_url"]: body.url } : prev
+        prev ? { ...prev, [kind === "resume" ? "resume_submitted" : "photo_submitted"]: true } : prev
       );
     } catch (e) {
       alert(e instanceof Error ? e.message : "アップロードに失敗しました");
@@ -184,7 +183,7 @@ export default function MyPage() {
           label="エントリーシート"
           note="PDF・5MB以下"
           accept="application/pdf"
-          isSubmitted={!!data.resume_url}
+          isSubmitted={data.resume_submitted}
           isUploading={uploadingKind === "resume"}
           onSelect={(file) => handleUpload("resume", file)}
         />
@@ -192,7 +191,7 @@ export default function MyPage() {
           label="証明写真"
           note="JPG"
           accept="image/jpeg"
-          isSubmitted={!!data.photo_url}
+          isSubmitted={data.photo_submitted}
           isUploading={uploadingKind === "photo"}
           onSelect={(file) => handleUpload("photo", file)}
         />

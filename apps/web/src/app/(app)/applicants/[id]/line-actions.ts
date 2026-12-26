@@ -5,7 +5,8 @@ import { prisma } from "@/lib/prisma";
 import { getCurrentStaff } from "@/lib/auth";
 import { assertCanSendLine } from "@/lib/permissions";
 import { sendTextMessage, sendImageMessage, describeLineSendError } from "@/lib/line/client";
-import { uploadLineMessageImage } from "@/lib/firebase/storage";
+import { uploadOutboundLineImage } from "@/lib/firebase/storage";
+import { publicAppOrigin } from "@/lib/public-origin";
 
 const MAX_IMAGE_SIZE_BYTES = 10 * 1024 * 1024; // LINE画像メッセージの上限
 
@@ -49,7 +50,8 @@ export async function sendApplicantLineMessage(
     }
 
     const buffer = Buffer.from(await file.arrayBuffer());
-    const url = await uploadLineMessageImage(applicantId, buffer, file.type);
+    const name = await uploadOutboundLineImage(buffer, file.type);
+    const url = `${await publicAppOrigin()}/api/line-images/${name}`;
     try {
       await sendImageMessage(applicant.line_user_id, url);
     } catch (e) {

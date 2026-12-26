@@ -163,4 +163,29 @@ describe("issueLineRegistrationToken", () => {
       before + 23 * 60 * 60 * 1000
     );
   });
+
+  it("発行し直すと、同じ応募者の前の未使用トークンを同じトランザクションで失効させる", async () => {
+    vi.mocked(getCurrentStaff).mockResolvedValue(mockStaff);
+
+    await issueLineRegistrationToken("applicant-1");
+
+    expect(prismaMock.lineRegistrationToken.updateMany).toHaveBeenCalledWith({
+      where: { applicant_id: "applicant-1", used_at: null },
+      data: { used_at: expect.any(Date) },
+    });
+    // 失効を先に実行する（後だと、いま作ったトークンまで失効する）
+    expect(prismaMock.lineRegistrationToken.updateMany.mock.invocationCallOrder[0]).toBeLessThan(
+      prismaMock.lineRegistrationToken.create.mock.invocationCallOrder[0]
+    );
+    expect(prismaMock.$transaction).toHaveBeenCalledTimes(1);
+  });
+
+  it("閲覧のみロールでは失効も発行もしない", async () => {
+    vi.mocked(getCurrentStaff).mockResolvedValue({ id: "staff-2", role: "viewer" } as never);
+    await expect(issueLineRegistrationToken("applicant-1")).rejects.toThrow(
+      "この操作を行う権限がありません"
+    );
+    expect(prismaMock.lineRegistrationToken.updateMany).not.toHaveBeenCalled();
+    expect(prismaMock.lineRegistrationToken.create).not.toHaveBeenCalled();
+  });
 });

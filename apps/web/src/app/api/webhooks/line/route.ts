@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import type { webhook } from "@line/bot-sdk";
 import { verifyLineSignature, fetchLineMessageContent } from "@/lib/line/client";
-import { uploadLineMessageImage } from "@/lib/firebase/storage";
+import { uploadInboundLineImage } from "@/lib/firebase/storage";
 import { prisma } from "@/lib/prisma";
 import { logAuthFailed } from "@/lib/security-log";
 
@@ -46,7 +46,7 @@ export async function POST(request: Request) {
     }
 
     const { buffer, contentType } = await fetchLineMessageContent(event.message.id);
-    const fileUrl = await uploadLineMessageImage(applicant.id, buffer, contentType);
+    const fileUrl = await uploadInboundLineImage(applicant.id, buffer, contentType);
     await prisma.lineMessage.create({
       data: {
         applicant_id: applicant.id,
