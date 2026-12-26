@@ -20,11 +20,14 @@ vi.mock("firebase-admin/storage", () => ({
 vi.mock("./admin", () => ({ adminApp: {} }));
 
 import {
+  isUnder,
   objectPathFrom,
+  OUTBOUND_LINE_IMAGE_NAME,
   readStoredFile,
   uploadApplicantFile,
   uploadInboundLineImage,
   uploadOutboundLineImage,
+  uploadRichMenuImage,
 } from "./storage";
 
 afterEach(() => {
@@ -63,11 +66,36 @@ describe("uploadInboundLineImage", () => {
 });
 
 describe("uploadOutboundLineImage", () => {
-  it("送る画像は推測できないパスで公開し、URL を返す（LINE が取りに来るため）", async () => {
-    const url = await uploadOutboundLineImage(Buffer.from([1]), "image/jpeg");
+  it("送る画像は推測できないファイル名で非公開に保存し、ファイル名を返す", async () => {
+    const buffer = Buffer.from([1]);
+    const name = await uploadOutboundLineImage(buffer, "image/jpeg");
 
-    expect(url).toMatch(/^https:\/\/storage\.googleapis\.com\/test-bucket\/line-outbound\/[0-9a-f-]{36}\.jpg$/);
-    expect(makePublicMock).toHaveBeenCalled();
+    expect(name).toMatch(OUTBOUND_LINE_IMAGE_NAME);
+    expect(name).toMatch(/\.jpg$/);
+    expect(fileMock).toHaveBeenCalledWith(`line-outbound/${name}`);
+    expect(saveMock).toHaveBeenCalledWith(buffer, { contentType: "image/jpeg" });
+    expect(makePublicMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("uploadRichMenuImage", () => {
+  it("非公開で保存し、rich-menus/<id>/ 下のパスを返す", async () => {
+    const path = await uploadRichMenuImage("menu-1", Buffer.from([1]), "image/png");
+
+    expect(path).toMatch(/^rich-menus\/menu-1\/\d+\.png$/);
+    expect(makePublicMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("isUnder", () => {
+  it.each([
+    ["applicants/a/x.pdf", true],
+    ["applicants/a/", false],
+    ["applicants/ab/x.pdf", false],
+    ["line-messages/a/x.jpg", false],
+    ["", false],
+  ])("%j は applicants/a/ の下: %s", (path, expected) => {
+    expect(isUnder(path, "applicants/a/")).toBe(expected);
   });
 });
 
@@ -96,5 +124,49 @@ describe("readStoredFile", () => {
   it("無ければ null", async () => {
     existsMock.mockResolvedValueOnce([false]);
     expect(await readStoredFile("applicants/a/none.pdf")).toBeNull();
+  });
+});
+
+describe("保存先の境目", () => {
+  it.each(["es.html", "es", "x/../../evil.exe"])(
+    "書類の拡張子は、ファイル名 %s ではなく種類から決める",
+    async (name) => {
+      const file = new File([new Uint8Array(1)], name, { type: "application/pdf" });
+      expect(await uploadApplicantFile("a", "resume", file)).toMatch(/^applicants\/a\/resume-\d+\.pdf$/);
+      expect(await uploadApplicantFile("a", "photo", file)).toMatch(/^applicants\/a\/photo-\d+\.jpg$/);
+    }
+  );
+
+  it("送る画像の名前は毎回変わり、png は png 拡張子にする", async () => {
+    const first = await uploadOutboundLineImage(Buffer.from([1]), "image/png");
+    const second = await uploadOutboundLineImage(Buffer.from([1]), "image/png");
+    expect(first).toMatch(/\.png$/);
+    expect(first).not.toBe(second);
+  });
+
+  it("同じ応募者の届いた画像は、同じ時刻でもパスが重ならない", async () => {
+    vi.spyOn(Date, "now").mockReturnValue(1);
+    const first = await uploadInboundLineImage("a", Buffer.from([1]), "image/jpeg");
+    const second = await uploadInboundLineImage("a", Buffer.from([1]), "image/jpeg");
+    vi.mocked(Date.now).mockRestore();
+    expect(first).not.toBe(second);
+  });
+
+  it("保存に失敗したら例外にする", async () => {
+    saveMock.mockRejectedValueOnce(new Error("save failed"));
+    await expect(
+      uploadApplicantFile("a", "photo", new File([new Uint8Array(1)], "p.jpg", { type: "image/jpeg" }))
+    ).rejects.toThrow("save failed");
+  });
+
+  it("このバケットの URL でも、中身が空や親ディレクトリへの移動なら null", () => {
+    expect(objectPathFrom("https://storage.googleapis.com/test-bucket/")).toBeNull();
+    expect(objectPathFrom("https://storage.googleapis.com/test-bucket/applicants/../x")).toBeNull();
+    expect(objectPathFrom("https://storage.googleapis.com/test-bucket-other/a.pdf")).toBeNull();
+  });
+
+  it("Content-Type の記録が無いファイルは octet-stream にする", async () => {
+    getMetadataMock.mockResolvedValueOnce([{}]);
+    expect((await readStoredFile("applicants/a/x"))?.contentType).toBe("application/octet-stream");
   });
 });

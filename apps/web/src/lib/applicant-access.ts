@@ -6,7 +6,7 @@ type Staff = Parameters<typeof restrictedPositionType>[0] & { id: string };
 
 /**
  * スタッフが見てよい応募者に絞る条件（FR086 面接官は担当の応募者だけ、FR095 職種区分）。
- * 応募者の詳細画面と同じ条件。ファイルの配信・更新の操作でも、これで応募者を引いてから扱う。
+ * 応募者の詳細画面と同じ条件。今はファイルの配信で使う。更新の操作にも、次の作業で同じ条件を入れる。
  */
 export function accessibleApplicantWhere(staff: Staff): Prisma.ApplicantWhereInput {
   const conditions: Prisma.ApplicantWhereInput[] = [];

@@ -16,7 +16,12 @@ export function privateFileResponse(buffer: Buffer, contentType: string): Respon
       "Content-Disposition": inline ? "inline" : "attachment",
       "Cache-Control": "private, no-store",
       "X-Content-Type-Options": "nosniff",
-      "Content-Security-Policy": "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox",
+      // PDF に sandbox を付けると、ブラウザの PDF ビューアで開けないことがあるので外す
+      "Content-Security-Policy":
+        contentType === "application/pdf"
+          ? "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'"
+          : "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox",
+      "Cross-Origin-Resource-Policy": "same-origin",
     },
   });
 }

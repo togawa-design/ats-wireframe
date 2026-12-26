@@ -13,7 +13,12 @@ const E2E_TEST_PREFIX = "e2e:";
  * FIREBASE_AUTH_EMULATOR_HOSTが設定されていないためこの分岐には入らない。
  */
 export async function verifyLiffIdToken(idToken: string): Promise<string> {
-  if (process.env.FIREBASE_AUTH_EMULATOR_HOST && idToken.startsWith(E2E_TEST_PREFIX)) {
+  // Cloud Run の上（K_SERVICE がある）では、設定を誤っても E2E 用の分岐に入らない
+  if (
+    process.env.FIREBASE_AUTH_EMULATOR_HOST &&
+    !process.env.K_SERVICE &&
+    idToken.startsWith(E2E_TEST_PREFIX)
+  ) {
     return idToken.slice(E2E_TEST_PREFIX.length);
   }
 

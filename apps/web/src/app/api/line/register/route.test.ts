@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { mockDeep, type DeepMockProxy } from "vitest-mock-extended";
 import type { PrismaClient } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
@@ -18,6 +18,12 @@ vi.mock("@/lib/line/verify-id-token", () => ({
 vi.mock("@/lib/security-log", () => ({ logAuthFailed: vi.fn() }));
 
 const prismaMock = prisma as unknown as DeepMockProxy<PrismaClient>;
+
+// 紐付けは対話型トランザクション。コールバックを同じモックで実行し、トークンの消費は 1 件成功にする
+beforeEach(() => {
+  prismaMock.$transaction.mockImplementation(((fn: (tx: unknown) => unknown) => fn(prismaMock)) as never);
+  prismaMock.lineRegistrationToken.updateMany.mockResolvedValue({ count: 1 });
+});
 
 function makeRequest(body: unknown, idToken: string | null = "good") {
   const headers: Record<string, string> = { "Content-Type": "application/json" };
@@ -43,6 +49,34 @@ describe("POST /api/line/register", () => {
     expect(logAuthFailed).toHaveBeenCalledWith({ reason: "invalid_liff_token", targetType: "line_register" });
     expect(prismaMock.lineRegistrationToken.findUnique).not.toHaveBeenCalled();
     expect(prismaMock.applicant.update).not.toHaveBeenCalled();
+  });
+
+  it.each(["Basic good", "good", "Bearer ", "bearer good"])(
+    "Authorization が %j なら 401 で、検証も紐付けもしない",
+    async (authorization) => {
+      vi.mocked(verifyLiffIdToken).mockClear();
+      const res = await POST(
+        new Request("http://localhost/api/line/register", {
+          method: "POST",
+          headers: { Authorization: authorization },
+          body: JSON.stringify({ token: "t" }),
+        })
+      );
+      expect(res.status).toBe(401);
+      expect(verifyLiffIdToken).not.toHaveBeenCalled();
+      expect(prismaMock.applicant.update).not.toHaveBeenCalled();
+    }
+  );
+
+  it("本文が JSON でなければ 400", async () => {
+    const res = await POST(
+      new Request("http://localhost/api/line/register", {
+        method: "POST",
+        headers: { Authorization: "Bearer good" },
+        body: "{",
+      })
+    );
+    expect(res.status).toBe(400);
   });
 
   it("token が無ければ400", async () => {
@@ -127,9 +161,63 @@ describe("POST /api/line/register", () => {
       where: { id: "applicant-1" },
       data: { line_user_id: "U1", line_linked_at: expect.any(Date) },
     });
-    expect(prismaMock.lineRegistrationToken.update).toHaveBeenCalledWith({
-      where: { token: "t" },
+    expect(prismaMock.lineRegistrationToken.updateMany).toHaveBeenNthCalledWith(1, {
+      where: { token: "t", used_at: null, expires_at: { gt: expect.any(Date) } },
       data: { used_at: expect.any(Date) },
     });
+    expect(prismaMock.lineRegistrationToken.updateMany).toHaveBeenNthCalledWith(2, {
+      where: { applicant_id: "applicant-1", used_at: null },
+      data: { used_at: expect.any(Date) },
+    });
+  });
+
+  it.each([null, [], "t", { token: 1 }, { token: { not: null } }, { token: ["t"] }, { token: "" }])(
+    "本文が %j なら 400 で、トークンを調べない",
+    async (body) => {
+      const res = await POST(makeRequest(body));
+      expect(res.status).toBe(400);
+      expect(prismaMock.lineRegistrationToken.findUnique).not.toHaveBeenCalled();
+    }
+  );
+
+  function validToken() {
+    prismaMock.lineRegistrationToken.findUnique.mockResolvedValue({
+      token: "t",
+      applicant_id: "applicant-1",
+      used_at: null,
+      expires_at: new Date(Date.now() + 10000),
+    } as never);
+  }
+  /** 1 回目は UserId での検索、2 回目はトークンの応募者の検索 */
+  function applicants(byUserId: object | null, target: object | null) {
+    prismaMock.applicant.findUnique
+      .mockResolvedValueOnce(byUserId as never)
+      .mockResolvedValueOnce(target as never);
+  }
+
+  it("応募者が別の UserId と連携済みなら 409 で、付け替えない", async () => {
+    validToken();
+    applicants(null, { line_user_id: "U-original" });
+    const res = await POST(makeRequest({ token: "t" }));
+    expect(res.status).toBe(409);
+    expect(prismaMock.applicant.update).not.toHaveBeenCalled();
+    expect(prismaMock.lineRegistrationToken.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("同じ UserId と連携済みなら 200", async () => {
+    validToken();
+    applicants({ id: "applicant-1" }, { line_user_id: "U1" });
+    const res = await POST(makeRequest({ token: "t" }));
+    expect(res.status).toBe(200);
+  });
+
+  it.each([0, 2])("トークンを使用済みにできた件数が %i なら 409 で、紐付けない", async (count) => {
+    validToken();
+    applicants(null, { line_user_id: null });
+    prismaMock.lineRegistrationToken.updateMany.mockResolvedValue({ count });
+    const res = await POST(makeRequest({ token: "t" }));
+    expect(res.status).toBe(409);
+    expect(prismaMock.applicant.update).not.toHaveBeenCalled();
+    expect(prismaMock.lineRegistrationToken.updateMany).toHaveBeenCalledTimes(1);
   });
 });

@@ -2,7 +2,9 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getCurrentStaff } from "@/lib/auth";
 import { accessibleApplicantWhere } from "@/lib/applicant-access";
-import { objectPathFrom, readStoredFile } from "@/lib/firebase/storage";
+import { isUnder, objectPathFrom, readStoredFile } from "@/lib/firebase/storage";
+import { recordAuditLog } from "@/lib/audit-log";
+import { isUuid } from "@/lib/uuid";
 import { privateFileResponse } from "@/lib/file-response";
 
 /**
@@ -12,7 +14,7 @@ import { privateFileResponse } from "@/lib/file-response";
  */
 export async function GET(_request: Request, ctx: RouteContext<"/api/files/applicants/[id]/[kind]">) {
   const { id, kind } = await ctx.params;
-  if (kind !== "resume" && kind !== "photo") {
+  if ((kind !== "resume" && kind !== "photo") || !isUuid(id)) {
     return NextResponse.json({ error: "見つかりません" }, { status: 404 });
   }
   const staff = await getCurrentStaff();
@@ -24,8 +26,17 @@ export async function GET(_request: Request, ctx: RouteContext<"/api/files/appli
   });
   const stored = kind === "resume" ? applicant?.resume_url : applicant?.photo_url;
   const path = stored ? objectPathFrom(stored) : null;
-  const file = path ? await readStoredFile(path) : null;
+  const file = path && isUnder(path, `applicants/${id}/`) ? await readStoredFile(path) : null;
   if (!file) return NextResponse.json({ error: "見つかりません" }, { status: 404 });
+
+  // 書類を開いた・落とした記録（security.html の document_export）
+  await recordAuditLog({
+    staffId: staff.id,
+    action: "document_export",
+    targetType: "Applicant",
+    targetId: id,
+    afterValue: { kind },
+  });
 
   return privateFileResponse(file.buffer, file.contentType);
 }

@@ -18,7 +18,11 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "LINEログインが必要です" }, { status: 401 });
   }
 
-  const { token } = (await request.json().catch(() => ({}))) as { token?: string };
+  const body: unknown = await request.json().catch(() => null);
+  const token =
+    body && typeof body === "object" && "token" in body && typeof body.token === "string"
+      ? body.token
+      : "";
   if (!token) {
     return NextResponse.json({ error: "token is required" }, { status: 400 });
   }
@@ -51,17 +55,40 @@ export async function POST(request: Request) {
       { status: 409 }
     );
   }
+  const target = await prisma.applicant.findUnique({
+    where: { id: registrationToken.applicant_id },
+    select: { line_user_id: true },
+  });
+  // 連携済みの応募者を、別の LINE アカウントで付け替えさせない（付け替えはスタッフが連携を解除してから）
+  if (target?.line_user_id && target.line_user_id !== lineUserId) {
+    return NextResponse.json(
+      { error: "この応募者は既に別のLINEアカウントと連携しています" },
+      { status: 409 }
+    );
+  }
 
-  await prisma.$transaction([
-    prisma.applicant.update({
+  // トークンを使用済みにできた（未使用・期限内だった）ときだけ紐付ける。同時に 2 回送られても 1 回しか通らない
+  const now = new Date();
+  const linked = await prisma.$transaction(async (tx) => {
+    const consumed = await tx.lineRegistrationToken.updateMany({
+      where: { token, used_at: null, expires_at: { gt: now } },
+      data: { used_at: now },
+    });
+    if (consumed.count !== 1) return false;
+    // 同じ応募者のほかの未使用トークンも失効させる
+    await tx.lineRegistrationToken.updateMany({
+      where: { applicant_id: registrationToken.applicant_id, used_at: null },
+      data: { used_at: now },
+    });
+    await tx.applicant.update({
       where: { id: registrationToken.applicant_id },
-      data: { line_user_id: lineUserId, line_linked_at: new Date() },
-    }),
-    prisma.lineRegistrationToken.update({
-      where: { token },
-      data: { used_at: new Date() },
-    }),
-  ]);
+      data: { line_user_id: lineUserId, line_linked_at: now },
+    });
+    return true;
+  });
+  if (!linked) {
+    return NextResponse.json({ error: "このリンクは既に使用されています" }, { status: 409 });
+  }
 
   return NextResponse.json({ ok: true });
 }

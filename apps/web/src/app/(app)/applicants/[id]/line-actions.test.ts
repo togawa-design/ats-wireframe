@@ -21,6 +21,9 @@ vi.mock("@/lib/line/client", () => ({
 vi.mock("@/lib/firebase/storage", () => ({
   uploadOutboundLineImage: vi.fn(),
 }));
+vi.mock("@/lib/public-origin", () => ({
+  publicAppOrigin: vi.fn(async () => "https://ats.example.com"),
+}));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 
 const prismaMock = prisma as unknown as DeepMockProxy<PrismaClient>;
@@ -169,7 +172,7 @@ describe("sendApplicantLineMessage", () => {
       line_user_id: "U1",
       hire_type: "new_grad",
     } as never);
-    vi.mocked(uploadOutboundLineImage).mockResolvedValue("https://storage.example.com/a.jpg");
+    vi.mocked(uploadOutboundLineImage).mockResolvedValue("a.jpg");
 
     const result = await sendApplicantLineMessage("applicant-1", imageForm(jpgFile()));
 
@@ -178,13 +181,13 @@ describe("sendApplicantLineMessage", () => {
       expect.any(Buffer),
       "image/jpeg"
     );
-    expect(sendImageMessage).toHaveBeenCalledWith("U1", "https://storage.example.com/a.jpg");
+    expect(sendImageMessage).toHaveBeenCalledWith("U1", "https://ats.example.com/api/line-images/a.jpg");
     expect(prismaMock.lineMessage.create).toHaveBeenCalledWith({
       data: {
         applicant_id: "applicant-1",
         direction: "outbound",
         message_type: "image",
-        file_url: "https://storage.example.com/a.jpg",
+        file_url: "https://ats.example.com/api/line-images/a.jpg",
       },
     });
   });

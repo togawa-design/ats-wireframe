@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getApplicantFromRequest } from "@/lib/mypage-auth";
 import { uploadApplicantFile } from "@/lib/firebase/storage";
+import { matchesSignature } from "@/lib/file-signature";
 
 const MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024;
 const ALLOWED_CONTENT_TYPES: Record<"resume" | "photo", string[]> = {
@@ -30,6 +31,12 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "ファイルサイズは5MB以下にしてください" }, { status: 400 });
   }
   if (!ALLOWED_CONTENT_TYPES[kind].includes(file.type)) {
+    return NextResponse.json(
+      { error: kind === "resume" ? "PDFファイルを選択してください" : "JPG画像を選択してください" },
+      { status: 400 }
+    );
+  }
+  if (!(await matchesSignature(file, kind === "resume" ? "pdf" : "jpeg"))) {
     return NextResponse.json(
       { error: kind === "resume" ? "PDFファイルを選択してください" : "JPG画像を選択してください" },
       { status: 400 }

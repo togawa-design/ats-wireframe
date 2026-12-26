@@ -35,6 +35,7 @@ test("応募者詳細画面で書類の未提出/提出済みを確認し、ア�
   expect(fileRes.status()).toBe(200);
   expect(fileRes.headers()["content-type"]).toBe("application/pdf");
   expect(fileRes.headers()["cache-control"]).toBe("private, no-store");
+  expect(fileRes.headers()["content-security-policy"]).not.toContain("sandbox");
   expect((await fileRes.body()).toString()).toBe("%PDF-1.4");
 
   // ログインしていなければ渡さない
