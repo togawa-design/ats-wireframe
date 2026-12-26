@@ -20,6 +20,8 @@ export interface MediaAdapter {
 export interface WatchResult {
   status: 'ok' | 'session_expired' | 'error';
   detail?: string;
+  /** ok だが人に見てほしいとき（0 件が続いて ok に戻した など）。構造化ログを WARNING にする */
+  warning?: boolean;
   newCount: number;
   totalCount: number;
   newRecords: WatcherRecord[];
@@ -88,6 +90,7 @@ export async function runWatcher(adapter: MediaAdapter, opts: { headless?: boole
       return await logAndReturn(adapter, runAt, {
         status: decision.status,
         detail: decision.detail,
+        ...(decision.status === 'ok' ? { warning: true } : {}),
         newCount: 0,
         totalCount: 0,
         newRecords: [],

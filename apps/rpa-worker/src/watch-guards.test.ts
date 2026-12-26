@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { decideZeroDrop, previousRunCount, SnapshotRow } from './watch-guards';
+import { decideZeroDrop, previousRunCount, RecentRun, SnapshotRow, ZERO_DROP_ACCEPT_AFTER } from './watch-guards';
 
 const OLD = '2030-01-01T00:00:00.000Z';
 const NEW = '2030-01-02T00:00:00.000Z';
@@ -71,3 +71,44 @@ test('decideZeroDrop: 前回 1 件以上・今回 1 件以上は問題なし（�
 test('decideZeroDrop: 前回 0 件・今回 1 件以上は問題なし', () => {
   assert.equal(decideZeroDrop(0, 3, []), undefined);
 });
+
+const zeroError: RecentRun = { status: 'error', detail: '前回は 5 件あった一覧が 0 件でした（画面の取得に失敗した疑い）' };
+const zeroAccepted: RecentRun = { status: 'ok', detail: '0 件が 3 回以上続いたため、本当の 0 件とみなしました（前回は 5 件）' };
+const statusFor = (runs: RecentRun[]) => decideZeroDrop(5, 0, runs)?.status;
+
+test('decideZeroDrop: 受け入れる回数は 3', () => {
+  assert.equal(ZERO_DROP_ACCEPT_AFTER, 3);
+});
+
+test('decideZeroDrop: 直前の 0 件が 1 回なら error、2 回なら ok（error・ok の回のどちらも数える）', () => {
+  assert.equal(statusFor([zeroError]), 'error');
+  for (const runs of [
+    [zeroError, zeroError],
+    [zeroAccepted, zeroError],
+    [zeroAccepted, zeroAccepted],
+  ]) {
+    assert.equal(statusFor(runs), 'ok');
+  }
+});
+
+test('decideZeroDrop: 渡された記録が 2 件より多くても ok', () => {
+  assert.equal(statusFor([zeroError, zeroError, zeroError, zeroError]), 'ok');
+});
+
+const others: [string, RecentRun][] = [
+  ['普通の ok（detail なし）', { status: 'ok', detail: null }],
+  ['初回の ok', { status: 'ok', detail: '初回実行（ベースライン保存）' }],
+  ['session_expired', { status: 'session_expired', detail: 'ログイン画面にリダイレクトされました' }],
+  ['別の error', { status: 'error', detail: 'storageState取得失敗: x' }],
+  ['detail なしの error', { status: 'error', detail: null }],
+  ['ok なのに error の文', { status: 'ok', detail: zeroError.detail }],
+  ['error なのに ok の文', { status: 'error', detail: zeroAccepted.detail }],
+  ['文が途中にある error', { status: 'error', detail: `x: ${zeroError.detail}` }],
+];
+for (const [title, other] of others) {
+  test(`decideZeroDrop: ${title} は 0 件の回に数えず、そこで数えるのをやめる`, () => {
+    assert.equal(statusFor([other, zeroError]), 'error');
+    assert.equal(statusFor([zeroError, other]), 'error');
+    assert.equal(statusFor([other, zeroError, zeroError]), 'error');
+  });
+}

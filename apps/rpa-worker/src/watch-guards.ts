@@ -42,7 +42,7 @@ export interface ZeroDropDecision {
 }
 
 const ZERO_DROP_ERROR = /^前回は \d+ 件あった一覧が 0 件でした/;
-const ZERO_DROP_ACCEPTED = /^0 件が \d+ 回続いたため、本当の 0 件とみなしました/;
+const ZERO_DROP_ACCEPTED = /^0 件が \d+ 回以上続いたため、本当の 0 件とみなしました/;
 
 /** その実行が「前回 1 件以上 → 0 件」だったか（error にした回と、ok に戻した回の両方） */
 function isZeroDropRun(run: RecentRun): boolean {
@@ -74,11 +74,12 @@ export function decideZeroDrop(
     if (!isZeroDropRun(run)) break;
     streak += 1;
   }
-  const times = streak + 1; // 今回を含めた、0 件が続いた回数
+  // 今回を含めた、0 件が続いた回数。recentRuns は直前の数件しか読まないので、上限は ZERO_DROP_ACCEPT_AFTER
+  const times = streak + 1;
   if (times >= ZERO_DROP_ACCEPT_AFTER) {
     return {
       status: 'ok',
-      detail: `0 件が ${times} 回続いたため、本当の 0 件とみなしました（前回は ${previousCount} 件）`,
+      detail: `0 件が ${ZERO_DROP_ACCEPT_AFTER} 回以上続いたため、本当の 0 件とみなしました（前回は ${previousCount} 件）`,
     };
   }
   return {
