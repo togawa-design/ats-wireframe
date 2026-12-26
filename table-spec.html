@@ -676,7 +676,7 @@
           <tr><td><code>memo</code></td><td>TEXT</td><td>YES</td><td>NULL</td><td><span class="badge badge-new">NEW</span> 担当者メモ（自由記述）</td></tr>
           <tr><td><code>document_deadline</code></td><td>DATE</td><td>YES</td><td>NULL</td><td><span class="badge badge-new">NEW</span> 書類提出期限。期限超過時に一覧上で警告表示（FR107）</td></tr>
           <tr><td><code>offer_acceptance_deadline</code></td><td>DATE</td><td>YES</td><td>NULL</td><td><span class="badge badge-new">NEW</span> 内定承諾期限。期限超過時に一覧上で警告表示（FR107）</td></tr>
-          <tr><td><code>resume_url</code></td><td>VARCHAR(500)</td><td>YES</td><td>NULL</td><td><span class="badge badge-new">NEW</span> 履歴書 Firebase Storage URL。NULL = 未提出（FR111 自動リマインド対象判定に使用）</td></tr>
+          <tr><td><code>resume_url</code></td><td>VARCHAR(500)</td><td>YES</td><td>NULL</td><td><span class="badge badge-new">NEW</span> 履歴書の Firebase Storage のオブジェクトのパス（非公開で保存。公開 URL ではない。画面には権限を確かめる経路から渡す。2026-12-26 変更）。NULL = 未提出（FR111 自動リマインド対象判定に使用）</td></tr>
           <tr><td><code>call_status</code></td><td>call_status</td><td>NO</td><td>'none'</td><td><span class="badge badge-enum">ENUM</span> <span class="badge badge-new">NEW</span> none / callback_needed / no_answer。担当者が手動更新する要架電フラグ（FR110）</td></tr>
           <tr><td><code>hire_type</code></td><td>hire_type</td><td>NO</td><td>'new_grad'</td><td><span class="badge badge-enum">ENUM</span> <span class="badge badge-new">NEW</span> new_grad（新卒）/ mid_career（中途）。mid_career の場合 LINE 機能を非表示（FR115）</td></tr>
           <tr><td><code>sf_contact_id</code></td><td>VARCHAR(20)</td><td>YES</td><td>NULL</td><td>Salesforce Contact ID（18桁）。SF連携後に設定</td></tr>
@@ -831,7 +831,7 @@
             <tr><td><code>token</code></td><td>VARCHAR(64)</td><td>NO</td><td><span class="badge badge-pk">PK</span> URLセーフなランダム文字列</td></tr>
             <tr><td><code>applicant_id</code></td><td>UUID</td><td>NO</td><td><span class="badge badge-fk">FK</span> → <span class="fk-ref">Applicant.id</span></td></tr>
             <tr><td><code>expires_at</code></td><td>TIMESTAMP</td><td>NO</td><td>発行から24時間後</td></tr>
-            <tr><td><code>used_at</code></td><td>TIMESTAMP</td><td>YES</td><td>NULL。LINEアカウント連携完了時に設定</td></tr>
+            <tr><td><code>used_at</code></td><td>TIMESTAMP</td><td>YES</td><td>NULL。LINEアカウント連携完了時に設定。リンクを発行し直したとき・同じ応募者の別のトークンで連携したときにも設定する（未使用のリンクを失効させる。2026-12-26 変更）</td></tr>
             <tr><td><code>created_at</code></td><td>TIMESTAMP</td><td>NO</td><td><span class="badge badge-new">NEW</span> DEFAULT CURRENT_TIMESTAMP。トークン発行日時</td></tr>
           </tbody>
         </table>
@@ -1327,7 +1327,7 @@
           <tr><td><code>direction</code></td><td>ENUM</td><td>NO</td><td>—</td><td>inbound（応募者→ATS）/ outbound（ATS→応募者）</td></tr>
           <tr><td><code>message_type</code></td><td>ENUM</td><td>NO</td><td>'text'</td><td>text / image / <strong>file</strong> / sticker / template / flex（<span class="badge badge-new">NEW</span> fileを追加。PDF等のファイル送受信対応）</td></tr>
           <tr><td><code>content</code></td><td>TEXT</td><td>YES</td><td>NULL</td><td>メッセージ本文。画像・スタンプはメディアURL等を格納</td></tr>
-          <tr><td><code>file_url</code></td><td>VARCHAR(500)</td><td>YES</td><td>NULL</td><td><span class="badge badge-new">NEW</span> Firebase Storage URL（message_type=file の場合に使用）</td></tr>
+          <tr><td><code>file_url</code></td><td>VARCHAR(500)</td><td>YES</td><td>NULL</td><td><span class="badge badge-new">NEW</span> ファイル・画像の場所（message_type=file / image の場合に使用）。届いた画像は Firebase Storage のオブジェクトのパス（非公開）。送った画像は、LINE が取りに来るアプリの URL（推測できない乱数の名前）。2026-12-26 変更</td></tr>
           <tr><td><code>file_name</code></td><td>VARCHAR(200)</td><td>YES</td><td>NULL</td><td><span class="badge badge-new">NEW</span> 元ファイル名（例: "resume_yamada.pdf"）</td></tr>
           <tr><td><code>is_read</code></td><td>BOOLEAN</td><td>NO</td><td>false</td><td>スタッフによる既読フラグ（inboundのみ有効）</td></tr>
           <tr><td><code>sent_at</code></td><td>TIMESTAMP</td><td>NO</td><td>CURRENT_TIMESTAMP</td><td>メッセージ送受信日時</td></tr>

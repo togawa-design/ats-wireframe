@@ -3,14 +3,14 @@ import "server-only";
 const E2E_TEST_PREFIX = "e2e:";
 
 /**
- * LIFF ID TokenをLINEの検証エンドポイントで検証し、本人のLINE UserIdを取得する(FR002マイページ認証)。
- * マイページAPIは一度リンクされたLINEアカウント本人だけが呼べる必要があるため、
- * FR030の登録APIとは異なりクライアントが申告するUserIdをそのまま信用せず、
- * ID Tokenの署名検証(LINE側)を必ず経由する。
+ * LIFF ID TokenをLINEの検証エンドポイントで検証し、本人のLINE UserIdを取得する
+ * (FR002 マイページ・FR036 アンケート・FR030 登録)。
+ * クライアントが申告するUserIdはそのまま信用せず、ID Tokenの署名検証(LINE側)を必ず経由する。
  *
  * E2Eテスト環境(FIREBASE_AUTH_EMULATOR_HOSTが設定されている)では実際のLINEサーバーを
  * 呼べないため、`e2e:`で始まるトークンに限りそのままUserIdとして信頼する。本番では
- * FIREBASE_AUTH_EMULATOR_HOSTが設定されていないためこの分岐には入らない。
+ * FIREBASE_AUTH_EMULATOR_HOSTが設定されていないためこの分岐には入らない。設定を誤っても、
+ * Cloud Run の上(K_SERVICE がある)では入らない。
  */
 export async function verifyLiffIdToken(idToken: string): Promise<string> {
   // Cloud Run の上（K_SERVICE がある）では、設定を誤っても E2E 用の分岐に入らない

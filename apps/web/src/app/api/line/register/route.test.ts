@@ -4,6 +4,7 @@ import type { PrismaClient } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import { verifyLiffIdToken } from "@/lib/line/verify-id-token";
 import { logAuthFailed } from "@/lib/security-log";
+import { Prisma } from "@/generated/prisma/client";
 import { POST } from "./route";
 
 vi.mock("@/lib/prisma", () => ({
@@ -219,5 +220,38 @@ describe("POST /api/line/register", () => {
     expect(res.status).toBe(409);
     expect(prismaMock.applicant.update).not.toHaveBeenCalled();
     expect(prismaMock.lineRegistrationToken.updateMany).toHaveBeenCalledTimes(1);
+  });
+
+  it("判定の後に同じ LINE アカウントが別の応募者に紐付けられたら（一意制約の違反）409 にする", async () => {
+    prismaMock.lineRegistrationToken.findUnique.mockResolvedValue({
+      token: "t",
+      applicant_id: "applicant-1",
+      used_at: null,
+      expires_at: new Date(Date.now() + 10000),
+    } as never);
+    prismaMock.applicant.findUnique.mockResolvedValue(null);
+    prismaMock.$transaction.mockRejectedValueOnce(
+      new Prisma.PrismaClientKnownRequestError("Unique constraint failed", {
+        code: "P2002",
+        clientVersion: "test",
+      })
+    );
+
+    const res = await POST(makeRequest({ token: "t" }));
+
+    expect(res.status).toBe(409);
+  });
+
+  it("一意制約の違反以外の DB の例外は、そのまま上げる", async () => {
+    prismaMock.lineRegistrationToken.findUnique.mockResolvedValue({
+      token: "t",
+      applicant_id: "applicant-1",
+      used_at: null,
+      expires_at: new Date(Date.now() + 10000),
+    } as never);
+    prismaMock.applicant.findUnique.mockResolvedValue(null);
+    prismaMock.$transaction.mockRejectedValueOnce(new Error("connection lost"));
+
+    await expect(POST(makeRequest({ token: "t" }))).rejects.toThrow("connection lost");
   });
 });
