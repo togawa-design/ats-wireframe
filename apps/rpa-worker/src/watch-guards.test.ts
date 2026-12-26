@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { previousRunCount, SnapshotRow, zeroDropDetail } from './watch-guards';
+import { decideZeroDrop, previousRunCount, SnapshotRow } from './watch-guards';
 
 const OLD = '2030-01-01T00:00:00.000Z';
 const NEW = '2030-01-02T00:00:00.000Z';
@@ -50,24 +50,24 @@ for (const total of [40_000, 150_000]) {
   });
 }
 
-test('zeroDropDetail: 前回 0 件・今回 0 件は問題なし', () => {
-  assert.equal(zeroDropDetail(0, 0), undefined);
+test('decideZeroDrop: 前回 0 件・今回 0 件は問題なし', () => {
+  assert.equal(decideZeroDrop(0, 0, []), undefined);
 });
 
-test('zeroDropDetail: 前回 1 件以上・今回 0 件は理由の文を返す（境目の 1 件を含む）', () => {
+test('decideZeroDrop: 前回 1 件以上・今回 0 件は理由の文を返す（境目の 1 件を含む）', () => {
   for (const previous of [1, 25]) {
     // 件数だけの固定の文であること（応募者の情報が入る余地が無い）
-    assert.equal(
-      zeroDropDetail(previous, 0),
-      `前回は ${previous} 件あった一覧が 0 件でした（画面の取得に失敗した疑い）`
+    assert.deepEqual(
+      decideZeroDrop(previous, 0, []),
+      { status: 'error', detail: `前回は ${previous} 件あった一覧が 0 件でした（画面の取得に失敗した疑い）` }
     );
   }
 });
 
-test('zeroDropDetail: 前回 1 件以上・今回 1 件以上は問題なし（減っていても）', () => {
-  assert.equal(zeroDropDetail(10, 1), undefined);
+test('decideZeroDrop: 前回 1 件以上・今回 1 件以上は問題なし（減っていても）', () => {
+  assert.equal(decideZeroDrop(10, 1, []), undefined);
 });
 
-test('zeroDropDetail: 前回 0 件・今回 1 件以上は問題なし', () => {
-  assert.equal(zeroDropDetail(0, 3), undefined);
+test('decideZeroDrop: 前回 0 件・今回 1 件以上は問題なし', () => {
+  assert.equal(decideZeroDrop(0, 3, []), undefined);
 });

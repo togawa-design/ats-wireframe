@@ -14,12 +14,14 @@ type Options = {
   storageState?: string;
   previous?: { record_key: string; last_seen_at: Date }[];
   extract?: () => Promise<WatcherRecord[]>;
+  recentRuns?: { status: string; detail: string | null }[];
 };
 
 function setup(t: TestContext, options: Options = {}) {
   const events: string[] = [];
   const runLogs: unknown[][] = [];
   const writes: string[] = [];
+  const recentQueries: unknown[][] = [];
   const step = (name: Fail) => {
     events.push(name);
     if (options.fail === name) throw new Error(`${name} に失敗`);
@@ -54,6 +56,10 @@ function setup(t: TestContext, options: Options = {}) {
     };
   }) as any);
   t.mock.method(pool, 'query', (async (sql: string, params: unknown[]) => {
+    if (sql.startsWith('SELECT') && sql.includes('applicant_watch_run_log')) {
+      recentQueries.push(params);
+      return { rows: options.recentRuns ?? [] };
+    }
     if (sql.startsWith('SELECT')) {
       step('select');
       return { rows: options.previous ?? [] };
@@ -83,7 +89,7 @@ function setup(t: TestContext, options: Options = {}) {
     },
   };
   const closeCount = () => events.filter((e) => e === 'close').length;
-  return { adapter, events, runLogs, writes, closeCount, extractCalls: () => extractCalls };
+  return { adapter, events, runLogs, writes, recentQueries, closeCount, extractCalls: () => extractCalls };
 }
 
 const seen = (key: string, at = '2030-01-02T00:00:00Z') => ({ record_key: key, last_seen_at: new Date(at) });

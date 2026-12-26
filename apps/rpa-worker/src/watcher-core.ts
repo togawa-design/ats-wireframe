@@ -1,7 +1,7 @@
 import { Browser, chromium, Page } from 'playwright';
 import { pool } from './db';
 import { getSecret } from './secrets';
-import { previousRunCount, SnapshotRow, zeroDropDetail } from './watch-guards';
+import { decideZeroDrop, previousRunCount, RecentRun, SnapshotRow, ZERO_DROP_ACCEPT_AFTER } from './watch-guards';
 
 export interface WatcherRecord {
   key: string;
@@ -73,16 +73,26 @@ export async function runWatcher(adapter: MediaAdapter, opts: { headless?: boole
     [adapter.slug]
   );
 
-  // 前回は 1 件以上あった一覧が 0 件なら、0 件の成功にせず失敗にする（静かな失敗を防ぐ）
-  const dropDetail = zeroDropDetail(previousRunCount(previousRows), current.length);
-  if (dropDetail) {
-    return await logAndReturn(adapter, runAt, {
-      status: 'error',
-      detail: dropDetail,
-      newCount: 0,
-      totalCount: 0,
-      newRecords: [],
-    });
+  // 前回は 1 件以上あった一覧が 0 件なら、0 件の成功にせず失敗にする（静かな失敗を防ぐ）。
+  // 0 件が続いたら本当の 0 件とみなして ok に戻すため、そのときだけ直前の実行記録を読む。
+  const previousCount = previousRunCount(previousRows);
+  if (current.length === 0 && previousCount > 0) {
+    const { rows: recentRuns } = await pool.query<RecentRun>(
+      `SELECT status, detail FROM applicant_watch_run_log
+       WHERE media = $1 ORDER BY ran_at DESC, id DESC LIMIT $2`,
+      [adapter.slug, ZERO_DROP_ACCEPT_AFTER - 1]
+    );
+    const decision = decideZeroDrop(previousCount, current.length, recentRuns);
+    if (decision) {
+      // どちらの場合もスナップショットと新着は書き換えない（0 件なので書くものも無い）
+      return await logAndReturn(adapter, runAt, {
+        status: decision.status,
+        detail: decision.detail,
+        newCount: 0,
+        totalCount: 0,
+        newRecords: [],
+      });
+    }
   }
 
   const previousKeys = new Set(previousRows.map((r) => r.record_key));
