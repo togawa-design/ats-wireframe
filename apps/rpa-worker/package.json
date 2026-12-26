@@ -13,7 +13,7 @@
   },
   "dependencies": {
     "@google-cloud/cloud-sql-connector": "^1.13.2",
-    "@google-cloud/secret-manager": "^5.6.0",
+    "@google-cloud/secret-manager": "^8.1.1",
     "express": "^4.21.0",
     "pg": "^8.13.0",
     "playwright": "1.64.0"

@@ -1,5 +1,6 @@
 import { defineConfig, devices } from "@playwright/test";
 import path from "node:path";
+import { E2E_DATABASE_URL } from "./e2e/database-url";
 import { AUTH_STATE_PATH } from "./e2e/global-setup";
 
 const PORT = 3100;
@@ -32,9 +33,7 @@ export default defineConfig({
     reuseExistingServer: !process.env.CI,
     timeout: 120_000,
     env: {
-      DATABASE_URL:
-        process.env.DATABASE_URL ??
-        "postgresql://postgres:postgres@localhost:5433/ats_e2e?schema=public",
+      DATABASE_URL: E2E_DATABASE_URL,
       FIREBASE_AUTH_EMULATOR_HOST: process.env.FIREBASE_AUTH_EMULATOR_HOST ?? "localhost:9099",
       FIREBASE_STORAGE_EMULATOR_HOST:
         process.env.FIREBASE_STORAGE_EMULATOR_HOST ?? "localhost:9199",
