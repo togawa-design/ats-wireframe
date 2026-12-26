@@ -10,13 +10,13 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { SendForm } from "./send-form";
-import { getCurrentStaff } from "@/lib/auth";
+import { requireStaff } from "@/lib/auth";
 import { canSendLine } from "@/lib/permissions";
 import { logPermissionDenied } from "@/lib/security-log";
 import { getBroadcastHistory } from "@/lib/line/broadcast-history";
 
 export default async function LineSendPage() {
-  const staff = await getCurrentStaff();
+  const staff = await requireStaff();
   if (!staff || !canSendLine(staff)) {
     if (staff) await logPermissionDenied({ staffId: staff.id, permission: "send_line", targetType: "/line-send" });
     redirect("/");

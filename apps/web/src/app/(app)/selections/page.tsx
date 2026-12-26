@@ -3,15 +3,15 @@ import { RESULT_LABELS } from "./result-labels";
 import { ViewToggle } from "./view-toggle";
 import { KanbanBoard } from "./kanban-board";
 import { SelectionsListView } from "./list-view";
-import { getCurrentStaff } from "@/lib/auth";
+import { requireStaff } from "@/lib/auth";
 import { canManage, isRestrictedToOwnApplicants, restrictedPositionType } from "@/lib/permissions";
 import type { Prisma } from "@/generated/prisma/client";
 
 export default async function SelectionsPage() {
-  const staff = await getCurrentStaff();
-  const canEdit = staff ? canManage(staff) : false;
-  const restrictToOwn = staff ? isRestrictedToOwnApplicants(staff) : false;
-  const positionType = staff ? restrictedPositionType(staff) : null;
+  const staff = await requireStaff();
+  const canEdit = canManage(staff);
+  const restrictToOwn = isRestrictedToOwnApplicants(staff);
+  const positionType = restrictedPositionType(staff);
 
   const conditions: Prisma.SelectionWhereInput[] = [];
   if (restrictToOwn) conditions.push({ assigned_to: staff!.id });

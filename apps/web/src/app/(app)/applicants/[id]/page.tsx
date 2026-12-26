@@ -1,7 +1,7 @@
-import { notFound, redirect } from "next/navigation";
+import { notFound } from "next/navigation";
 import Link from "next/link";
 import { prisma } from "@/lib/prisma";
-import { getCurrentStaff } from "@/lib/auth";
+import { requireStaff } from "@/lib/auth";
 import {
   canManage,
   canSendLine,
@@ -32,8 +32,7 @@ const HIRE_TYPE_LABELS: Record<string, string> = {
 export default async function ApplicantDetailPage({ params }: PageProps<"/applicants/[id]">) {
   const { id } = await params;
 
-  const staff = await getCurrentStaff();
-  if (!staff) redirect("/login");
+  const staff = await requireStaff();
   const canEdit = canManage(staff);
   const canChat = canSendLine(staff);
   const restrictToOwn = isRestrictedToOwnApplicants(staff);

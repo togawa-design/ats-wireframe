@@ -14,27 +14,38 @@ import {
 } from "@/components/ui/table";
 import { createInterview, deleteInterview } from "./actions";
 import { DeleteButton } from "@/components/delete-button";
-import { getCurrentStaff } from "@/lib/auth";
+import { requireStaff } from "@/lib/auth";
 import { canRecordInterview, canDeleteInterview, isRestrictedToOwnApplicants } from "@/lib/permissions";
+import { accessibleApplicantWhere } from "@/lib/applicant-access";
 
 export default async function InterviewsPage() {
-  const staff = await getCurrentStaff();
-  const canCreate = staff ? canRecordInterview(staff) : false;
-  const canDelete = staff ? canDeleteInterview(staff) : false;
-  const restrictToOwn = staff ? isRestrictedToOwnApplicants(staff) : false;
+  const staff = await requireStaff();
+  const canCreate = canRecordInterview(staff);
+  const canDelete = canDeleteInterview(staff);
+  const restrictToOwn = isRestrictedToOwnApplicants(staff);
 
   const [interviews, selections, staffList] = await Promise.all([
+    // 見てよい応募者（面接官は担当だけ・職種区分）の面接に限る。面接官は自分の面接だけ
     prisma.interview.findMany({
-      where: restrictToOwn ? { interviewer_id: staff!.id } : undefined,
+      where: {
+        AND: [
+          restrictToOwn ? { interviewer_id: staff.id } : {},
+          { selection: { applicant: accessibleApplicantWhere(staff) } },
+        ],
+      },
       include: { selection: { include: { applicant: true } }, stage: true, interviewer: true },
       orderBy: { scheduled_at: "desc" },
     }),
     prisma.selection.findMany({
-      where: restrictToOwn ? { assigned_to: staff!.id } : undefined,
+      where: { applicant: accessibleApplicantWhere(staff) },
       include: { applicant: true },
       orderBy: { applicant: { created_at: "desc" } },
     }),
-    prisma.staff.findMany({ where: { is_active: true }, orderBy: { name: "asc" } }),
+    // 面接官は自分しか選べない（記録の操作でも自分に固定する）
+    prisma.staff.findMany({
+      where: restrictToOwn ? { id: staff.id } : { is_active: true, role: { not: "viewer" } },
+      orderBy: { name: "asc" },
+    }),
   ]);
 
   return (

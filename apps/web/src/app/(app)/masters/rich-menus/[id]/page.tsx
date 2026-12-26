@@ -1,7 +1,7 @@
-import { notFound, redirect } from "next/navigation";
+import { notFound } from "next/navigation";
 import Link from "next/link";
 import { prisma } from "@/lib/prisma";
-import { getCurrentStaff } from "@/lib/auth";
+import { requireStaff } from "@/lib/auth";
 import { canManage } from "@/lib/permissions";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -22,8 +22,7 @@ export default async function RichMenuDetailPage({
 }: PageProps<"/masters/rich-menus/[id]">) {
   const { id } = await params;
 
-  const staff = await getCurrentStaff();
-  if (!staff) redirect("/login");
+  const staff = await requireStaff();
   const canEdit = canManage(staff);
 
   const [richMenu, tags] = await Promise.all([

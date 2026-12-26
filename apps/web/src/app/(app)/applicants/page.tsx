@@ -24,7 +24,7 @@ import {
 import { ColumnSettingsForm } from "./column-settings-form";
 import { DeleteButton } from "@/components/delete-button";
 import { headers } from "next/headers";
-import { getCurrentStaff } from "@/lib/auth";
+import { requireStaff } from "@/lib/auth";
 import { canManage, isRestrictedToOwnApplicants, restrictedPositionType } from "@/lib/permissions";
 import type { Prisma } from "@/generated/prisma/client";
 
@@ -52,10 +52,10 @@ const CALL_STATUS_LABELS: Record<string, string> = {
 const COLUMN_LABEL_BY_KEY = new Map(APPLICANT_COLUMNS.map((c) => [c.key, c.label]));
 
 export default async function ApplicantsPage({ searchParams }: PageProps<"/applicants">) {
-  const staff = await getCurrentStaff();
-  const canEdit = staff ? canManage(staff) : false;
-  const restrictToOwn = staff ? isRestrictedToOwnApplicants(staff) : false;
-  const positionType = staff ? restrictedPositionType(staff) : null;
+  const staff = await requireStaff();
+  const canEdit = canManage(staff);
+  const restrictToOwn = isRestrictedToOwnApplicants(staff);
+  const positionType = restrictedPositionType(staff);
 
   const filters = parseApplicantFilters(await searchParams);
   const conditions: Prisma.ApplicantWhereInput[] = [buildApplicantWhere(filters)];
@@ -86,7 +86,7 @@ export default async function ApplicantsPage({ searchParams }: PageProps<"/appli
         include: { stages: { orderBy: { order: "asc" } } },
       }),
       headers(),
-      staff ? prisma.staffColumnPreference.findUnique({ where: { staff_id: staff.id } }) : null,
+      prisma.staffColumnPreference.findUnique({ where: { staff_id: staff.id } }),
     ]);
   const stages = defaultFlow?.stages ?? [];
   // FR099: 担当者ごとの表示列・並び順の設定(未設定なら既定の並び順ですべて表示)。

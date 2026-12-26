@@ -1,7 +1,7 @@
-import { notFound, redirect } from "next/navigation";
+import { notFound } from "next/navigation";
 import Link from "next/link";
 import { prisma } from "@/lib/prisma";
-import { getCurrentStaff } from "@/lib/auth";
+import { requireStaff } from "@/lib/auth";
 import { canSendLine } from "@/lib/permissions";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -16,8 +16,7 @@ import { RemindButton } from "./remind-button";
 export default async function SurveyDetailPage({ params }: PageProps<"/masters/surveys/[id]">) {
   const { id } = await params;
 
-  const staff = await getCurrentStaff();
-  if (!staff) redirect("/login");
+  const staff = await requireStaff();
   const canEdit = canSendLine(staff);
 
   const [survey, tags, recipients, responses] = await Promise.all([

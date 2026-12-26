@@ -7,6 +7,8 @@ import { assertCanSendLine } from "@/lib/permissions";
 import { sendTextMessage, sendImageMessage, describeLineSendError } from "@/lib/line/client";
 import { uploadOutboundLineImage } from "@/lib/firebase/storage";
 import { publicAppOrigin } from "@/lib/public-origin";
+import { APPLICANT_ACCESS_DENIED, canAccessApplicant } from "@/lib/applicant-access";
+import { logPermissionDenied } from "@/lib/security-log";
 
 const MAX_IMAGE_SIZE_BYTES = 10 * 1024 * 1024; // LINE画像メッセージの上限
 
@@ -25,6 +27,10 @@ export async function sendApplicantLineMessage(
   const staff = await getCurrentStaff();
   if (!staff) throw new Error("ログインが必要です");
   assertCanSendLine(staff);
+  if (!(await canAccessApplicant(staff, applicantId))) {
+    await logPermissionDenied({ staffId: staff.id, permission: "applicant_access", targetType: "Applicant" });
+    return { ok: false, error: APPLICANT_ACCESS_DENIED };
+  }
 
   const applicant = await prisma.applicant.findUnique({
     where: { id: applicantId },

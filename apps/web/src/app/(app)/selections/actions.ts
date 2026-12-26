@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { getCurrentStaff } from "@/lib/auth";
 import { assertCanManage } from "@/lib/permissions";
 import { recordAuditLog } from "@/lib/audit-log";
+import { assertSelectionsAccessible } from "@/lib/applicant-access";
 import type { AuditAction, SelectionResult, StageType } from "@/generated/prisma/client";
 
 /** ステージ区分に応じて監査ログの重み付け(内定/承諾)を決める(FR088)。 */
@@ -18,6 +19,7 @@ export async function advanceStage(selectionId: string) {
   const staff = await getCurrentStaff();
   if (!staff) throw new Error("ログインが必要です");
   assertCanManage(staff);
+  await assertSelectionsAccessible(staff, [selectionId]);
 
   const selection = await prisma.selection.findUniqueOrThrow({
     where: { id: selectionId },
@@ -64,11 +66,16 @@ export async function moveToStage(selectionId: string, toStageId: string, note?:
   const staff = await getCurrentStaff();
   if (!staff) throw new Error("ログインが必要です");
   assertCanManage(staff);
+  await assertSelectionsAccessible(staff, [selectionId]);
 
   const selection = await prisma.selection.findUniqueOrThrow({ where: { id: selectionId } });
   if (selection.current_stage_id === toStageId) return;
 
-  const toStage = await prisma.selectionStage.findUniqueOrThrow({ where: { id: toStageId } });
+  // 移動先は、その選考のフローのステージに限る
+  const toStage = await prisma.selectionStage.findFirst({
+    where: { id: toStageId, flow_id: selection.flow_id },
+  });
+  if (!toStage) throw new Error("移動先のステージが見つかりません");
 
   await prisma.$transaction([
     prisma.selection.update({
@@ -101,6 +108,7 @@ export async function setResult(selectionId: string, result: SelectionResult) {
   const staff = await getCurrentStaff();
   if (!staff) throw new Error("ログインが必要です");
   assertCanManage(staff);
+  await assertSelectionsAccessible(staff, [selectionId]);
 
   const selection = await prisma.selection.update({
     where: { id: selectionId },
@@ -123,6 +131,7 @@ export async function bulkSetResult(selectionIds: string[], result: SelectionRes
   if (!staff) throw new Error("ログインが必要です");
   assertCanManage(staff);
   if (selectionIds.length === 0) throw new Error("対象を選択してください");
+  await assertSelectionsAccessible(staff, selectionIds);
 
   await prisma.selection.updateMany({
     where: { id: { in: selectionIds } },

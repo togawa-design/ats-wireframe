@@ -3,6 +3,7 @@
 import { randomBytes } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
+import { assertApplicantAccessible } from "@/lib/applicant-access";
 import { getCurrentStaff } from "@/lib/auth";
 import { assertCanManage } from "@/lib/permissions";
 import { createDefaultSelection } from "@/lib/selection";
@@ -62,6 +63,7 @@ export async function deleteApplicant(id: string) {
   const staff = await getCurrentStaff();
   if (!staff) throw new Error("ログインが必要です");
   assertCanManage(staff);
+  await assertApplicantAccessible(staff, id);
 
   await prisma.applicant.delete({ where: { id } });
   revalidatePath("/applicants");
@@ -72,6 +74,7 @@ export async function issueLineRegistrationToken(applicantId: string) {
   const staff = await getCurrentStaff();
   if (!staff) throw new Error("ログインが必要です");
   assertCanManage(staff);
+  await assertApplicantAccessible(staff, applicantId);
 
   const token = randomBytes(32).toString("hex");
   const now = new Date();

@@ -10,7 +10,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { getCurrentStaff } from "@/lib/auth";
+import { requireStaff } from "@/lib/auth";
 import { isAdmin } from "@/lib/permissions";
 import { logPermissionDenied } from "@/lib/security-log";
 
@@ -27,7 +27,7 @@ const ACTION_LABELS: Record<string, string> = {
 };
 
 export default async function AuditLogsPage() {
-  const staff = await getCurrentStaff();
+  const staff = await requireStaff();
   if (!staff || !isAdmin(staff)) {
     if (staff) await logPermissionDenied({ staffId: staff.id, permission: "admin", targetType: "/masters/audit-logs" });
     redirect("/");
