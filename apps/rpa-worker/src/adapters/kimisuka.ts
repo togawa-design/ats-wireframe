@@ -15,6 +15,8 @@ export const kimisukaAdapter: MediaAdapter = {
     await page.waitForTimeout(1000); // 非同期で行が増えていくため少し待つ
 
     const headerCells = await page.$$eval('th', (ths) => ths.map((th) => th.textContent!.replace(/\s+/g, '').trim()));
+    // 一覧の見出しが無いときは、画面を取得できていない。0 件の成功にせず失敗にする（静かな失敗を防ぐ）
+    if (!headerCells.includes('ID')) throw new Error('応募者一覧の表が見つかりませんでした');
     const rowsOfCells = await page.$$eval(
       'tbody tr',
       (trs, expectedCols) =>
