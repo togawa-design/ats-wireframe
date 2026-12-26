@@ -161,7 +161,8 @@ export default async function ApplicantsPage({ searchParams }: PageProps<"/appli
                 const latestToken = applicant.line_tokens[0];
                 const isActive =
                   latestToken && !latestToken.used_at && latestToken.expires_at > new Date();
-                if (isActive) {
+                // 登録リンクは応募者本人に渡すもの。発行できる人（管理者・採用担当）にだけ見せる
+                if (isActive && canEdit) {
                   const url = `${origin}/line/register?token=${latestToken.token}`;
                   return (
                     <code

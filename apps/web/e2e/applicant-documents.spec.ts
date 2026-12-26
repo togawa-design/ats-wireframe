@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 
-test("応募者詳細画面で書類の未提出/提出済みを確認し、アップロードできる", async ({ page }) => {
+test("応募者詳細画面で書類の未提出/提出済みを確認し、アップロードできる", async ({ page, playwright }) => {
   const lastName = "E2E";
   const firstName = `書類${Date.now()}`;
   const email = `e2e-doc-${Date.now()}@example.com`;
@@ -25,5 +25,24 @@ test("応募者詳細画面で書類の未提出/提出済みを確認し、ア�
   await esRow.getByRole("button", { name: "アップロード" }).click();
 
   await expect(page.getByText("提出済み")).toBeVisible();
-  await expect(page.getByRole("link", { name: "表示・ダウンロード" })).toBeVisible();
+  const link = page.getByRole("link", { name: "表示・ダウンロード" });
+  await expect(link).toBeVisible();
+
+  // 書類は非公開で保存し、ログインしたスタッフにだけ、権限を確かめる経路から渡す
+  const href = await link.getAttribute("href");
+  expect(href).toMatch(/^\/api\/files\/applicants\/[0-9a-f-]+\/resume$/);
+  const fileRes = await page.request.get(href!);
+  expect(fileRes.status()).toBe(200);
+  expect(fileRes.headers()["content-type"]).toBe("application/pdf");
+  expect(fileRes.headers()["cache-control"]).toBe("private, no-store");
+  expect((await fileRes.body()).toString()).toBe("%PDF-1.4");
+
+  // ログインしていなければ渡さない
+  // 設定の storageState（ログイン済み）を引き継がないよう、空を明示する
+  const anonymous = await playwright.request.newContext({
+    baseURL: new URL(page.url()).origin,
+    storageState: { cookies: [], origins: [] },
+  });
+  expect((await anonymous.get(href!)).status()).toBe(401);
+  await anonymous.dispose();
 });

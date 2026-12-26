@@ -4,7 +4,7 @@ import type { PrismaClient } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import { getCurrentStaff } from "@/lib/auth";
 import { sendTextMessage, sendImageMessage } from "@/lib/line/client";
-import { uploadLineMessageImage } from "@/lib/firebase/storage";
+import { uploadOutboundLineImage } from "@/lib/firebase/storage";
 import { sendApplicantLineMessage } from "./line-actions";
 
 vi.mock("@/lib/prisma", () => ({
@@ -19,7 +19,7 @@ vi.mock("@/lib/line/client", () => ({
   describeLineSendError: vi.fn((e: unknown) => (e instanceof Error ? e.message : "LINE送信に失敗しました")),
 }));
 vi.mock("@/lib/firebase/storage", () => ({
-  uploadLineMessageImage: vi.fn(),
+  uploadOutboundLineImage: vi.fn(),
 }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 
@@ -169,13 +169,12 @@ describe("sendApplicantLineMessage", () => {
       line_user_id: "U1",
       hire_type: "new_grad",
     } as never);
-    vi.mocked(uploadLineMessageImage).mockResolvedValue("https://storage.example.com/a.jpg");
+    vi.mocked(uploadOutboundLineImage).mockResolvedValue("https://storage.example.com/a.jpg");
 
     const result = await sendApplicantLineMessage("applicant-1", imageForm(jpgFile()));
 
     expect(result).toEqual({ ok: true });
-    expect(uploadLineMessageImage).toHaveBeenCalledWith(
-      "applicant-1",
+    expect(uploadOutboundLineImage).toHaveBeenCalledWith(
       expect.any(Buffer),
       "image/jpeg"
     );

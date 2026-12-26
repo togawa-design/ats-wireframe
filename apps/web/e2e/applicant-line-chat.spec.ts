@@ -22,7 +22,8 @@ test("応募者詳細画面でLINE連携済みならチャットスレッドと�
   const url = await row.locator("code").getAttribute("title");
   const token = new URL(url!).searchParams.get("token");
   await request.post("/api/line/register", {
-    data: { token, lineUserId: `Ue2echat${Date.now()}` },
+    headers: { Authorization: `Bearer e2e:Ue2echat${Date.now()}` },
+    data: { token },
   });
 
   await row.getByRole("link", { name: `${lastName} ${firstName}` }).click();

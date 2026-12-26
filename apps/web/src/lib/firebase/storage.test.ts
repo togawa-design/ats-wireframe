@@ -2,7 +2,16 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 const saveMock = vi.fn().mockResolvedValue(undefined);
 const makePublicMock = vi.fn().mockResolvedValue(undefined);
-const fileMock = vi.fn(() => ({ save: saveMock, makePublic: makePublicMock }));
+const existsMock = vi.fn().mockResolvedValue([true]);
+const downloadMock = vi.fn().mockResolvedValue([Buffer.from([9])]);
+const getMetadataMock = vi.fn().mockResolvedValue([{ contentType: "application/pdf" }]);
+const fileMock = vi.fn(() => ({
+  save: saveMock,
+  makePublic: makePublicMock,
+  exists: existsMock,
+  download: downloadMock,
+  getMetadata: getMetadataMock,
+}));
 const bucketMock = vi.fn(() => ({ name: "test-bucket", file: fileMock }));
 
 vi.mock("firebase-admin/storage", () => ({
@@ -10,7 +19,13 @@ vi.mock("firebase-admin/storage", () => ({
 }));
 vi.mock("./admin", () => ({ adminApp: {} }));
 
-import { uploadApplicantFile, uploadLineMessageImage } from "./storage";
+import {
+  objectPathFrom,
+  readStoredFile,
+  uploadApplicantFile,
+  uploadInboundLineImage,
+  uploadOutboundLineImage,
+} from "./storage";
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -18,37 +33,68 @@ afterEach(() => {
 });
 
 describe("uploadApplicantFile", () => {
-  it("applicants/配下のパスにアップロードし、公開URLを返す", async () => {
-    vi.stubEnv("NEXT_PUBLIC_FIREBASE_PROJECT_ID", "fujiarte-ats");
+  it("applicants/配下に非公開で保存し、パスを返す（公開 URL を作らない）", async () => {
     const file = new File([new Uint8Array(4)], "es.pdf", { type: "application/pdf" });
 
-    const url = await uploadApplicantFile("applicant-1", "resume", file);
+    const path = await uploadApplicantFile("applicant-1", "resume", file);
 
-    expect(fileMock).toHaveBeenCalledWith(expect.stringMatching(/^applicants\/applicant-1\/resume-\d+\.pdf$/));
+    expect(path).toMatch(/^applicants\/applicant-1\/resume-\d+\.pdf$/);
+    expect(fileMock).toHaveBeenCalledWith(path);
     expect(saveMock).toHaveBeenCalledWith(expect.any(Buffer), { contentType: "application/pdf" });
-    expect(makePublicMock).toHaveBeenCalled();
-    expect(url).toMatch(/^https:\/\/storage\.googleapis\.com\/test-bucket\/applicants\/applicant-1\/resume-\d+\.pdf$/);
+    expect(makePublicMock).not.toHaveBeenCalled();
   });
 });
 
-describe("uploadLineMessageImage", () => {
-  it("line-messages/配下のパスにアップロードし、公開URLを返す", async () => {
-    vi.stubEnv("NEXT_PUBLIC_FIREBASE_PROJECT_ID", "fujiarte-ats");
+describe("uploadInboundLineImage", () => {
+  it("応募者から届いた画像は非公開で保存し、パスを返す", async () => {
     const buffer = Buffer.from([1, 2, 3]);
 
-    const url = await uploadLineMessageImage("applicant-1", buffer, "image/jpeg");
+    const path = await uploadInboundLineImage("applicant-1", buffer, "image/jpeg");
 
-    expect(fileMock).toHaveBeenCalledWith(expect.stringMatching(/^line-messages\/applicant-1\/\d+\.jpg$/));
+    expect(path).toMatch(/^line-messages\/applicant-1\/in-\d+-[0-9a-f-]{36}\.jpg$/);
     expect(saveMock).toHaveBeenCalledWith(buffer, { contentType: "image/jpeg" });
-    expect(url).toMatch(/^https:\/\/storage\.googleapis\.com\/test-bucket\/line-messages\/applicant-1\/\d+\.jpg$/);
+    expect(makePublicMock).not.toHaveBeenCalled();
   });
 
   it("content-typeがpngならpng拡張子にする", async () => {
-    vi.stubEnv("NEXT_PUBLIC_FIREBASE_PROJECT_ID", "fujiarte-ats");
-    const buffer = Buffer.from([1, 2, 3]);
+    const path = await uploadInboundLineImage("applicant-1", Buffer.from([1]), "image/png");
+    expect(path).toMatch(/\.png$/);
+  });
+});
 
-    const url = await uploadLineMessageImage("applicant-1", buffer, "image/png");
+describe("uploadOutboundLineImage", () => {
+  it("送る画像は推測できないパスで公開し、URL を返す（LINE が取りに来るため）", async () => {
+    const url = await uploadOutboundLineImage(Buffer.from([1]), "image/jpeg");
 
-    expect(url).toMatch(/\.png$/);
+    expect(url).toMatch(/^https:\/\/storage\.googleapis\.com\/test-bucket\/line-outbound\/[0-9a-f-]{36}\.jpg$/);
+    expect(makePublicMock).toHaveBeenCalled();
+  });
+});
+
+describe("objectPathFrom", () => {
+  it("パスはそのまま返す", () => {
+    expect(objectPathFrom("applicants/a/resume-1.pdf")).toBe("applicants/a/resume-1.pdf");
+  });
+  it("このバケットの公開 URL からパスを取り出す（以前のデータ）", () => {
+    expect(objectPathFrom("https://storage.googleapis.com/test-bucket/applicants/a/x.pdf")).toBe(
+      "applicants/a/x.pdf"
+    );
+  });
+  it("ほかの場所の URL・親ディレクトリへの移動・空は null", () => {
+    expect(objectPathFrom("https://example.com/test-bucket/a.pdf")).toBeNull();
+    expect(objectPathFrom("https://storage.googleapis.com/other-bucket/a.pdf")).toBeNull();
+    expect(objectPathFrom("applicants/../secret")).toBeNull();
+    expect(objectPathFrom("")).toBeNull();
+  });
+});
+
+describe("readStoredFile", () => {
+  it("中身と Content-Type を返す", async () => {
+    const file = await readStoredFile("applicants/a/x.pdf");
+    expect(file).toEqual({ buffer: Buffer.from([9]), contentType: "application/pdf" });
+  });
+  it("無ければ null", async () => {
+    existsMock.mockResolvedValueOnce([false]);
+    expect(await readStoredFile("applicants/a/none.pdf")).toBeNull();
   });
 });

@@ -36,12 +36,13 @@ export async function POST(request: Request) {
     );
   }
 
-  const url = await uploadApplicantFile(applicant.id, kind, file);
+  // 非公開で保存し、DB にはオブジェクトのパスを入れる。応募者には保存先を返さない
+  const path = await uploadApplicantFile(applicant.id, kind, file);
 
   await prisma.applicant.update({
     where: { id: applicant.id },
-    data: kind === "resume" ? { resume_url: url } : { photo_url: url },
+    data: kind === "resume" ? { resume_url: path } : { photo_url: path },
   });
 
-  return NextResponse.json({ url });
+  return NextResponse.json({ ok: true, submitted: true });
 }

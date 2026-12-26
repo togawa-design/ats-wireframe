@@ -1,18 +1,34 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { verifyLiffIdToken } from "@/lib/line/verify-id-token";
+import { logAuthFailed } from "@/lib/security-log";
 
 /**
  * LIFF登録ページから呼ばれる、応募者とLINE UserIdの紐付けエンドポイント(FR030)。
- * 認証は不要(応募者本人が自分のLINEアカウントを紐付けるための公開API)。
- * トークンの存在・有効期限・未使用であることのみを検証する。
+ * スタッフのログインは不要(応募者本人が自分のLINEアカウントを紐付けるための API)。
+ * 紐付ける LINE UserId は、クライアントの申告を信用せず、Authorization: Bearer <LIFF ID Token>
+ * を LINE で検証して得る（他人の UserId を紐付けられないように）。
+ * 加えて、登録トークンの存在・有効期限・未使用を確かめる。
  */
 export async function POST(request: Request) {
-  const { token, lineUserId } = (await request.json()) as {
-    token?: string;
-    lineUserId?: string;
-  };
-  if (!token || !lineUserId) {
-    return NextResponse.json({ error: "token and lineUserId are required" }, { status: 400 });
+  const authHeader = request.headers.get("authorization") ?? "";
+  const idToken = authHeader.startsWith("Bearer ") ? authHeader.slice("Bearer ".length) : "";
+  if (!idToken) {
+    await logAuthFailed({ reason: "missing_token", targetType: "line_register" });
+    return NextResponse.json({ error: "LINEログインが必要です" }, { status: 401 });
+  }
+
+  const { token } = (await request.json().catch(() => ({}))) as { token?: string };
+  if (!token) {
+    return NextResponse.json({ error: "token is required" }, { status: 400 });
+  }
+
+  let lineUserId: string;
+  try {
+    lineUserId = await verifyLiffIdToken(idToken);
+  } catch {
+    await logAuthFailed({ reason: "invalid_liff_token", targetType: "line_register" });
+    return NextResponse.json({ error: "LINEログインの確認に失敗しました" }, { status: 401 });
   }
 
   const registrationToken = await prisma.lineRegistrationToken.findUnique({

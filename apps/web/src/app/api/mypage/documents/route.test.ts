@@ -105,7 +105,8 @@ describe("POST /api/mypage/documents", () => {
     const body = await res.json();
 
     expect(res.status).toBe(200);
-    expect(body.url).toBe("https://storage.example.com/es.pdf");
+    // 保存先（パス）は応募者に返さない
+    expect(body).toEqual({ ok: true, submitted: true });
     expect(uploadApplicantFile).toHaveBeenCalledWith("applicant-1", "resume", expect.any(File));
     expect(prismaMock.applicant.update).toHaveBeenCalledWith({
       where: { id: "applicant-1" },
