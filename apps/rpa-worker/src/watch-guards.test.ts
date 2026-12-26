@@ -1,0 +1,73 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { previousRunCount, SnapshotRow, zeroDropDetail } from './watch-guards';
+
+const OLD = '2030-01-01T00:00:00.000Z';
+const NEW = '2030-01-02T00:00:00.000Z';
+
+function row(key: string, at: Date | string): SnapshotRow {
+  return { record_key: key, last_seen_at: at };
+}
+
+test('previousRunCount: 行が無ければ 0', () => {
+  assert.equal(previousRunCount([]), 0);
+});
+
+test('previousRunCount: 同じ時刻の行だけなら全部数える（Date は値で比べる）', () => {
+  const rows = [row('a', new Date(NEW)), row('b', new Date(NEW)), row('c', new Date(NEW))];
+  assert.equal(previousRunCount(rows), 3);
+});
+
+test('previousRunCount: 時刻が混ざるときは、並びに関係なく最も新しい行だけ数える', () => {
+  const rows = [row('a', OLD), row('b', NEW), row('c', OLD), row('d', NEW), row('e', OLD)];
+  assert.equal(previousRunCount(rows), 2);
+});
+
+test('previousRunCount: 1 ミリ秒でも古い行は数えない', () => {
+  const rows = [row('a', '2030-01-02T00:00:00.000Z'), row('b', '2030-01-02T00:00:00.001Z')];
+  assert.equal(previousRunCount(rows), 1);
+});
+
+test('previousRunCount: 文字列と Date が同じ時刻なら同じ回として数える', () => {
+  assert.equal(previousRunCount([row('a', NEW), row('b', new Date(NEW))]), 2);
+});
+
+test('previousRunCount: 不正な時刻の行は飛ばす', () => {
+  const rows = [row('a', 'not-a-date'), row('b', NEW), row('c', new Date('invalid')), row('d', '')];
+  assert.equal(previousRunCount(rows), 1);
+});
+
+test('previousRunCount: すべて不正な時刻なら 0', () => {
+  assert.equal(previousRunCount([row('a', 'x'), row('b', '')]), 0);
+});
+
+for (const total of [40_000, 150_000]) {
+  test(`previousRunCount: ${total} 件でも正しく数え、1 秒未満で終わる`, () => {
+    const rows = Array.from({ length: total }, (_, i) => row(`k${i}`, new Date(i % 4 === 0 ? NEW : OLD)));
+    const started = performance.now();
+    assert.equal(previousRunCount(rows), total / 4);
+    assert.ok(performance.now() - started < 1000);
+  });
+}
+
+test('zeroDropDetail: 前回 0 件・今回 0 件は問題なし', () => {
+  assert.equal(zeroDropDetail(0, 0), undefined);
+});
+
+test('zeroDropDetail: 前回 1 件以上・今回 0 件は理由の文を返す（境目の 1 件を含む）', () => {
+  for (const previous of [1, 25]) {
+    // 件数だけの固定の文であること（応募者の情報が入る余地が無い）
+    assert.equal(
+      zeroDropDetail(previous, 0),
+      `前回は ${previous} 件あった一覧が 0 件でした（画面の取得に失敗した疑い）`
+    );
+  }
+});
+
+test('zeroDropDetail: 前回 1 件以上・今回 1 件以上は問題なし（減っていても）', () => {
+  assert.equal(zeroDropDetail(10, 1), undefined);
+});
+
+test('zeroDropDetail: 前回 0 件・今回 1 件以上は問題なし', () => {
+  assert.equal(zeroDropDetail(0, 3), undefined);
+});
