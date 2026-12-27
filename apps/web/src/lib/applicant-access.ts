@@ -59,6 +59,12 @@ export async function assertSelectionsAccessible(staff: Staff, selectionIds: str
       })
     : 0;
   if (allValid && count === ids.length) return;
-  await logPermissionDenied({ staffId: staff.id, permission: "applicant_access", targetType: "Selection" });
+  await logPermissionDenied({
+    staffId: staff.id,
+    permission: "applicant_access",
+    targetType: "Selection",
+    // 1 件のときだけ id を残す（一括のときは件数が多くなりうるので残さない）
+    targetId: ids.length === 1 && isUuid(ids[0]) ? ids[0] : undefined,
+  });
   throw new Error(APPLICANT_ACCESS_DENIED);
 }

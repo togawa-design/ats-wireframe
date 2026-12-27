@@ -1,13 +1,13 @@
 import Link from "next/link";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { requireStaff } from "@/lib/auth";
-import { canViewAnalytics } from "@/lib/permissions";
+import { canViewAnalytics, restrictedPositionType } from "@/lib/permissions";
 import { getFunnelData } from "@/lib/analytics";
 
 export default async function DashboardPage() {
   const staff = await requireStaff();
   const showFunnel = canViewAnalytics(staff);
-  const funnel = showFunnel ? await getFunnelData() : [];
+  const funnel = showFunnel ? await getFunnelData({ positionType: restrictedPositionType(staff) }) : [];
 
   return (
     <div className="flex flex-col gap-4">

@@ -1,9 +1,13 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { logPermissionDenied } from "@/lib/security-log";
 import { getCurrentStaff } from "@/lib/auth";
 import { getOfferAndAcceptanceSelections } from "@/lib/analytics";
 import { recordAuditLog } from "@/lib/audit-log";
 import { GET } from "./route";
 
+vi.mock("@/lib/security-log", () => ({
+  logPermissionDenied: vi.fn(),
+}));
 vi.mock("@/lib/auth", () => ({
   getCurrentStaff: vi.fn(),
 }));
@@ -69,5 +73,37 @@ describe("GET /api/export/offers", () => {
       from: undefined,
       to: undefined,
     });
+  });
+});
+
+describe("GET /api/export/offers の書き出しの権限", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(getOfferAndAcceptanceSelections).mockResolvedValue([]);
+  });
+
+  it.each(["viewer", "interviewer"])("%s は 403。export の拒否を記録し、データを読まない", async (role) => {
+    vi.mocked(getCurrentStaff).mockResolvedValue({ id: "staff-1", role, position_type_access: "both" } as never);
+
+    const res = await GET(makeRequest());
+
+    expect(res.status).toBe(403);
+    expect(logPermissionDenied).toHaveBeenCalledWith({
+      staffId: "staff-1",
+      permission: "export",
+      targetType: "/api/export/offers",
+    });
+    expect(getOfferAndAcceptanceSelections).not.toHaveBeenCalled();
+    expect(recordAuditLog).not.toHaveBeenCalled();
+  });
+
+  it.each(["sogo", "gino"] as const)("職種区分 %s の採用担当は、その区分に絞って書き出す", async (access) => {
+    vi.mocked(getCurrentStaff).mockResolvedValue({ id: "staff-1", role: "recruiter", position_type_access: access } as never);
+
+    const res = await GET(makeRequest());
+
+    expect(res.status).toBe(200);
+    expect(JSON.stringify(vi.mocked(getOfferAndAcceptanceSelections).mock.calls[0])).toContain(`"${access}"`);
+    expect(logPermissionDenied).not.toHaveBeenCalled();
   });
 });

@@ -14,7 +14,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { requireStaff } from "@/lib/auth";
-import { canViewAnalytics, restrictedPositionType } from "@/lib/permissions";
+import { canExport, canViewAnalytics, restrictedPositionType } from "@/lib/permissions";
 import { logPermissionDenied } from "@/lib/security-log";
 import {
   getFunnelData,
@@ -68,9 +68,11 @@ export default async function AnalyticsPage({ searchParams }: PageProps<"/analyt
             基本的な選考ファネル・流入経路の可視化です(FR050-053)。各数値から学生一覧へドリルダウンできます(FR102)。
           </p>
         </div>
-        <Button asChild variant="outline" size="sm">
-          <a href="/api/export/applicants">全応募者CSVエクスポート</a>
-        </Button>
+        {canExport(staff) && (
+          <Button asChild variant="outline" size="sm">
+            <a href="/api/export/applicants">全応募者CSVエクスポート</a>
+          </Button>
+        )}
       </div>
 
       <Card className="border-border">
@@ -212,9 +214,11 @@ export default async function AnalyticsPage({ searchParams }: PageProps<"/analyt
       <Card className="border-border">
         <CardHeader className="flex flex-row items-center justify-between">
           <CardTitle className="text-sm">内定者・承諾者一覧</CardTitle>
-          <Button asChild variant="outline" size="sm">
-            <a href={offersExportHref}>CSVエクスポート</a>
-          </Button>
+          {canExport(staff) && (
+            <Button asChild variant="outline" size="sm">
+              <a href={offersExportHref}>CSVエクスポート</a>
+            </Button>
+          )}
         </CardHeader>
         <CardContent className="p-0">
           <Table>

@@ -8,7 +8,7 @@ import {
   assertCanDeleteInterview,
   isRestrictedToOwnApplicants,
 } from "@/lib/permissions";
-import { assertSelectionsAccessible } from "@/lib/applicant-access";
+import { APPLICANT_ACCESS_DENIED, assertSelectionsAccessible } from "@/lib/applicant-access";
 import { isUuid } from "@/lib/uuid";
 
 export async function createInterview(formData: FormData) {
@@ -60,9 +60,10 @@ export async function deleteInterview(id: string) {
   const staff = await getCurrentStaff();
   if (!staff) throw new Error("ログインが必要です");
   assertCanDeleteInterview(staff);
-  if (!isUuid(id)) throw new Error("面接記録が見つかりません");
+  if (!isUuid(id)) throw new Error(APPLICANT_ACCESS_DENIED);
   const interview = await prisma.interview.findUnique({ where: { id }, select: { selection_id: true } });
-  if (!interview) throw new Error("面接記録が見つかりません");
+  // 見つからないときも、権限が無いときと同じ文にする（存在を知らせない）
+  if (!interview) throw new Error(APPLICANT_ACCESS_DENIED);
   await assertSelectionsAccessible(staff, [interview.selection_id]);
 
   await prisma.interview.delete({ where: { id } });

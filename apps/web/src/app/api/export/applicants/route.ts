@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getCurrentStaff } from "@/lib/auth";
-import { canViewAnalytics, restrictedPositionType } from "@/lib/permissions";
+import { canExport, restrictedPositionType } from "@/lib/permissions";
 import { logPermissionDenied } from "@/lib/security-log";
 import { getAllApplicantsForExport } from "@/lib/analytics";
 import { toCsv } from "@/lib/csv";
@@ -16,8 +16,9 @@ const HIRE_TYPE_LABELS: Record<string, string> = { new_grad: "新卒", mid_caree
 /** FR053: 全データエクスポート(応募者一覧CSV)。 */
 export async function GET() {
   const staff = await getCurrentStaff();
-  if (!staff || !canViewAnalytics(staff)) {
-    if (staff) await logPermissionDenied({ staffId: staff.id, permission: "view_analytics", targetType: "/api/export/applicants" });
+  // 書き出しは管理者・採用担当だけ（閲覧のみ・面接官は不可）
+  if (!staff || !canExport(staff)) {
+    if (staff) await logPermissionDenied({ staffId: staff.id, permission: "export", targetType: "/api/export/applicants" });
     return NextResponse.json({ error: "この操作を行う権限がありません" }, { status: 403 });
   }
 

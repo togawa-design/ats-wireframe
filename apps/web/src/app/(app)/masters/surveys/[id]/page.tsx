@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import Link from "next/link";
 import { prisma } from "@/lib/prisma";
+import { accessibleApplicantWhere } from "@/lib/applicant-access";
 import { requireStaff } from "@/lib/auth";
 import { canSendLine } from "@/lib/permissions";
 import { Badge } from "@/components/ui/badge";
@@ -22,11 +23,12 @@ export default async function SurveyDetailPage({ params }: PageProps<"/masters/s
   const [survey, tags, recipients, responses] = await Promise.all([
     prisma.survey.findUnique({ where: { id } }),
     prisma.tag.findMany({ orderBy: { name: "asc" } }),
+    // 回答・送信先は、自分が見てよい応募者の分だけ（職種区分・面接官の担当）
     prisma.surveyRecipient.findMany({
-      where: { survey_id: id },
+      where: { survey_id: id, applicant: accessibleApplicantWhere(staff) },
       include: { applicant: { select: { id: true, last_name: true, first_name: true } } },
     }),
-    prisma.surveyResponse.findMany({ where: { survey_id: id } }),
+    prisma.surveyResponse.findMany({ where: { survey_id: id, applicant: accessibleApplicantWhere(staff) } }),
   ]);
   if (!survey) notFound();
 

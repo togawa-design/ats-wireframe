@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 import { prisma } from "@/lib/prisma";
+import { accessibleApplicantWhere } from "@/lib/applicant-access";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Table,
@@ -24,7 +25,9 @@ export default async function LineSendPage() {
 
   const [tags, recipientCount, history] = await Promise.all([
     prisma.tag.findMany({ orderBy: { name: "asc" } }),
-    prisma.applicant.count({ where: { hire_type: "new_grad", line_user_id: { not: null } } }),
+    prisma.applicant.count({
+      where: { hire_type: "new_grad", line_user_id: { not: null }, AND: [accessibleApplicantWhere(staff)] },
+    }),
     getBroadcastHistory(),
   ]);
 

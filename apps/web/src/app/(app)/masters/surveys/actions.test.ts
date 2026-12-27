@@ -173,6 +173,7 @@ describe("sendSurvey", () => {
         hire_type: "new_grad",
         line_user_id: { not: null },
         survey_recipients: { none: { survey_id: "survey-1" } },
+        AND: [{ AND: [] }],
       },
       select: { id: true, line_user_id: true },
     });
@@ -200,7 +201,7 @@ describe("remindSurvey", () => {
     expect(prismaMock.surveyRecipient.findMany).toHaveBeenCalledWith({
       where: {
         survey_id: "survey-1",
-        applicant: { survey_responses: { none: { survey_id: "survey-1" } } },
+        applicant: { survey_responses: { none: { survey_id: "survey-1" } }, AND: [{ AND: [] }] },
       },
       include: { applicant: { select: { id: true, line_user_id: true } } },
     });
@@ -210,5 +211,36 @@ describe("remindSurvey", () => {
       data: { reminded_at: expect.any(Date) },
     });
     expect(result).toEqual({ ok: true, successCount: 1, failureCount: 0, total: 1 });
+  });
+});
+
+describe("アンケートの送信・リマインドの送信先の絞り込み", () => {
+  const restricted = { id: "staff-1", role: "recruiter", position_type_access: "gino" } as never;
+  const condition = { AND: [{ OR: [{ position_type: "gino" }, { position_type: null }] }] };
+
+  beforeEach(() => {
+    vi.mocked(getCurrentStaff).mockResolvedValue(restricted);
+    prismaMock.survey.findUnique.mockResolvedValue({ id: "survey-1", status: "published", title: "t" } as never);
+  });
+
+  it("送信は、見てよい応募者だけ", async () => {
+    prismaMock.applicant.findMany.mockResolvedValue([]);
+    await sendSurvey("survey-1", new FormData());
+    expect(prismaMock.applicant.findMany).toHaveBeenLastCalledWith(
+      expect.objectContaining({ where: expect.objectContaining({ AND: [condition] }) })
+    );
+  });
+
+  it("リマインドは、見てよい未回答者だけ", async () => {
+    prismaMock.surveyRecipient.findMany.mockResolvedValue([]);
+    await remindSurvey("survey-1");
+    expect(prismaMock.surveyRecipient.findMany).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        where: {
+          survey_id: "survey-1",
+          applicant: { survey_responses: { none: { survey_id: "survey-1" } }, AND: [condition] },
+        },
+      })
+    );
   });
 });
