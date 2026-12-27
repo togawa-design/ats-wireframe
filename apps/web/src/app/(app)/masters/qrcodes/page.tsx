@@ -15,12 +15,12 @@ import {
 } from "@/components/ui/table";
 import { createQRCode, deleteQRCode } from "./actions";
 import { DeleteButton } from "@/components/delete-button";
-import { getCurrentStaff } from "@/lib/auth";
+import { requireStaff } from "@/lib/auth";
 import { canManage } from "@/lib/permissions";
 
 export default async function QRCodesPage() {
-  const staff = await getCurrentStaff();
-  const canEdit = staff ? canManage(staff) : false;
+  const staff = await requireStaff();
+  const canEdit = canManage(staff);
 
   const [qrCodes, tags, headersList] = await Promise.all([
     prisma.qRCode.findMany({ orderBy: { label: "asc" } }),

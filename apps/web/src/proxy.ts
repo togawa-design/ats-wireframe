@@ -20,5 +20,6 @@ export function proxy(request: NextRequest) {
 
 export const config = {
   // /line 以下は応募者本人向けの公開ページ(LIFF連携など)のため、スタッフ認証を適用しない。
-  matcher: ["/((?!login|line|api|_next/static|_next/image|favicon.ico).*)"],
+  // line は /line と /line/... だけ（/line-send はスタッフ用なので対象にする）
+  matcher: ["/((?!login|line(?:/|$)|api|_next/static|_next/image|favicon.ico).*)"],
 };

@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
+import { accessibleApplicantWhere } from "@/lib/applicant-access";
 import { getCurrentStaff } from "@/lib/auth";
 import { assertCanSendLine } from "@/lib/permissions";
 import { sendTextMessage } from "@/lib/line/client";
@@ -32,6 +33,8 @@ export async function sendBulkLineMessage(formData: FormData) {
       hire_type: "new_grad",
       line_user_id: { not: null },
       ...(tag_id ? { tags: { some: { tag_id } } } : {}),
+      // 送れるのは、自分が見てよい応募者だけ（職種区分・面接官の担当）
+      AND: [accessibleApplicantWhere(staff)],
     },
     select: { id: true, last_name: true, first_name: true, line_user_id: true },
   });

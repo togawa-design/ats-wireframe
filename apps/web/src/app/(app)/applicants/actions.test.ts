@@ -1,8 +1,10 @@
-import { describe, expect, it, vi } from "vitest";
-import { mockDeep, type DeepMockProxy } from "vitest-mock-extended";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { mockDeep, mockReset, type DeepMockProxy } from "vitest-mock-extended";
 import type { PrismaClient } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import { getCurrentStaff } from "@/lib/auth";
+import { logPermissionDenied } from "@/lib/security-log";
+import { APPLICANT_ACCESS_DENIED } from "@/lib/applicant-access";
 import { createApplicant, deleteApplicant, issueLineRegistrationToken } from "./actions";
 
 vi.mock("@/lib/prisma", () => ({
@@ -11,10 +13,16 @@ vi.mock("@/lib/prisma", () => ({
 vi.mock("@/lib/auth", () => ({
   getCurrentStaff: vi.fn(),
 }));
+vi.mock("@/lib/security-log", () => ({
+  logPermissionDenied: vi.fn(),
+}));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 
 const prismaMock = prisma as unknown as DeepMockProxy<PrismaClient>;
-const mockStaff = { id: "staff-1", name: "テスト太郎", role: "admin" } as never;
+const APPLICANT_ID = "11111111-1111-4111-8111-111111111111";
+const STAFF_ID = "44444444-4444-4444-8444-444444444441";
+const STAFF_ID_2 = "44444444-4444-4444-8444-444444444442";
+const mockStaff = { id: STAFF_ID, name: "テスト太郎", role: "admin" } as never;
 
 function buildForm(fields: Record<string, string | string[]>) {
   const form = new FormData();
@@ -28,6 +36,13 @@ function buildForm(fields: Record<string, string | string[]>) {
   return form;
 }
 
+beforeEach(() => {
+  vi.resetAllMocks();
+  mockReset(prismaMock);
+  // 既定は「見てよい応募者」。拒否のテストでは 0 にする
+  prismaMock.applicant.count.mockResolvedValue(1);
+});
+
 describe("createApplicant", () => {
   it("未ログインなら例外を投げる", async () => {
     vi.mocked(getCurrentStaff).mockResolvedValue(null);
@@ -38,7 +53,7 @@ describe("createApplicant", () => {
   });
 
   it("閲覧のみロールでは権限エラーになる", async () => {
-    vi.mocked(getCurrentStaff).mockResolvedValue({ id: "staff-2", role: "viewer" } as never);
+    vi.mocked(getCurrentStaff).mockResolvedValue({ id: STAFF_ID_2, role: "viewer" } as never);
     const form = buildForm({ last_name: "山田", first_name: "太郎", email: "a@example.com" });
 
     await expect(createApplicant(form)).rejects.toThrow("この操作を行う権限がありません");
@@ -61,7 +76,7 @@ describe("createApplicant", () => {
 
   it("有効な入力で応募者を作成し、タグも紐付ける", async () => {
     vi.mocked(getCurrentStaff).mockResolvedValue(mockStaff);
-    prismaMock.applicant.create.mockResolvedValue({ id: "applicant-1" } as never);
+    prismaMock.applicant.create.mockResolvedValue({ id: APPLICANT_ID } as never);
     const form = buildForm({
       last_name: "山田",
       first_name: "太郎",
@@ -90,8 +105,8 @@ describe("createApplicant", () => {
     });
     expect(prismaMock.applicantTag.createMany).toHaveBeenCalledWith({
       data: [
-        { applicant_id: "applicant-1", tag_id: "tag-1", tagged_by: "staff-1" },
-        { applicant_id: "applicant-1", tag_id: "tag-2", tagged_by: "staff-1" },
+        { applicant_id: APPLICANT_ID, tag_id: "tag-1", tagged_by: STAFF_ID },
+        { applicant_id: APPLICANT_ID, tag_id: "tag-2", tagged_by: STAFF_ID },
       ],
     });
   });
@@ -100,7 +115,7 @@ describe("createApplicant", () => {
 describe("createApplicant (Selection自動作成)", () => {
   it("デフォルト選考フローがあれば、その最初のステージでSelectionを作成する", async () => {
     vi.mocked(getCurrentStaff).mockResolvedValue(mockStaff);
-    prismaMock.applicant.create.mockResolvedValue({ id: "applicant-1" } as never);
+    prismaMock.applicant.create.mockResolvedValue({ id: APPLICANT_ID } as never);
     prismaMock.selectionFlow.findFirst.mockResolvedValue({
       id: "flow-1",
       stages: [{ id: "stage-1" }],
@@ -110,13 +125,13 @@ describe("createApplicant (Selection自動作成)", () => {
     await createApplicant(form);
 
     expect(prismaMock.selection.create).toHaveBeenCalledWith({
-      data: { applicant_id: "applicant-1", flow_id: "flow-1", current_stage_id: "stage-1" },
+      data: { applicant_id: APPLICANT_ID, flow_id: "flow-1", current_stage_id: "stage-1" },
     });
   });
 
   it("デフォルト選考フローがなければSelectionを作成しない", async () => {
     vi.mocked(getCurrentStaff).mockResolvedValue(mockStaff);
-    prismaMock.applicant.create.mockResolvedValue({ id: "applicant-1" } as never);
+    prismaMock.applicant.create.mockResolvedValue({ id: APPLICANT_ID } as never);
     prismaMock.selectionFlow.findFirst.mockResolvedValue(null);
     const form = buildForm({ last_name: "山田", first_name: "太郎", email: "a@example.com" });
 
@@ -129,21 +144,21 @@ describe("createApplicant (Selection自動作成)", () => {
 describe("deleteApplicant", () => {
   it("未ログインなら例外を投げる", async () => {
     vi.mocked(getCurrentStaff).mockResolvedValue(null);
-    await expect(deleteApplicant("applicant-1")).rejects.toThrow("ログインが必要です");
+    await expect(deleteApplicant(APPLICANT_ID)).rejects.toThrow("ログインが必要です");
     expect(prismaMock.applicant.delete).not.toHaveBeenCalled();
   });
 
   it("ログイン済みなら指定IDの応募者を削除する", async () => {
     vi.mocked(getCurrentStaff).mockResolvedValue(mockStaff);
-    await deleteApplicant("applicant-1");
-    expect(prismaMock.applicant.delete).toHaveBeenCalledWith({ where: { id: "applicant-1" } });
+    await deleteApplicant(APPLICANT_ID);
+    expect(prismaMock.applicant.delete).toHaveBeenCalledWith({ where: { id: APPLICANT_ID } });
   });
 });
 
 describe("issueLineRegistrationToken", () => {
   it("未ログインなら例外を投げる", async () => {
     vi.mocked(getCurrentStaff).mockResolvedValue(null);
-    await expect(issueLineRegistrationToken("applicant-1")).rejects.toThrow(
+    await expect(issueLineRegistrationToken(APPLICANT_ID)).rejects.toThrow(
       "ログインが必要です"
     );
     expect(prismaMock.lineRegistrationToken.create).not.toHaveBeenCalled();
@@ -153,11 +168,11 @@ describe("issueLineRegistrationToken", () => {
     vi.mocked(getCurrentStaff).mockResolvedValue(mockStaff);
     const before = Date.now();
 
-    await issueLineRegistrationToken("applicant-1");
+    await issueLineRegistrationToken(APPLICANT_ID);
 
     expect(prismaMock.lineRegistrationToken.create).toHaveBeenCalledTimes(1);
     const callArg = prismaMock.lineRegistrationToken.create.mock.calls[0][0].data;
-    expect(callArg.applicant_id).toBe("applicant-1");
+    expect(callArg.applicant_id).toBe(APPLICANT_ID);
     expect(callArg.token).toMatch(/^[0-9a-f]{64}$/);
     expect((callArg.expires_at as Date).getTime()).toBeGreaterThan(
       before + 23 * 60 * 60 * 1000
@@ -167,10 +182,10 @@ describe("issueLineRegistrationToken", () => {
   it("発行し直すと、同じ応募者の前の未使用トークンを同じトランザクションで失効させる", async () => {
     vi.mocked(getCurrentStaff).mockResolvedValue(mockStaff);
 
-    await issueLineRegistrationToken("applicant-1");
+    await issueLineRegistrationToken(APPLICANT_ID);
 
     expect(prismaMock.lineRegistrationToken.updateMany).toHaveBeenCalledWith({
-      where: { applicant_id: "applicant-1", used_at: null },
+      where: { applicant_id: APPLICANT_ID, used_at: null },
       data: { used_at: expect.any(Date) },
     });
     // 失効を先に実行する（後だと、いま作ったトークンまで失効する）
@@ -181,11 +196,117 @@ describe("issueLineRegistrationToken", () => {
   });
 
   it("閲覧のみロールでは失効も発行もしない", async () => {
-    vi.mocked(getCurrentStaff).mockResolvedValue({ id: "staff-2", role: "viewer" } as never);
-    await expect(issueLineRegistrationToken("applicant-1")).rejects.toThrow(
+    vi.mocked(getCurrentStaff).mockResolvedValue({ id: STAFF_ID_2, role: "viewer" } as never);
+    await expect(issueLineRegistrationToken(APPLICANT_ID)).rejects.toThrow(
       "この操作を行う権限がありません"
     );
     expect(prismaMock.lineRegistrationToken.updateMany).not.toHaveBeenCalled();
     expect(prismaMock.lineRegistrationToken.create).not.toHaveBeenCalled();
+  });
+});
+
+describe("見てよい応募者かの確認", () => {
+  const restricted = { id: STAFF_ID, role: "recruiter", position_type_access: "gino" } as never;
+  const operations: [string, (id: string) => Promise<unknown>][] = [
+    ["deleteApplicant", (id: string) => deleteApplicant(id)],
+    ["issueLineRegistrationToken", (id: string) => issueLineRegistrationToken(id)],
+  ];
+
+  function expectNothingWritten() {
+    expect(prismaMock.applicant.delete).not.toHaveBeenCalled();
+    expect(prismaMock.lineRegistrationToken.updateMany).not.toHaveBeenCalled();
+    expect(prismaMock.lineRegistrationToken.create).not.toHaveBeenCalled();
+    expect(prismaMock.$transaction).not.toHaveBeenCalled();
+  }
+
+  it.each(operations)("%s: 別の職種区分の応募者は拒否して記録し、何も書き込まない", async (_name, run) => {
+    vi.mocked(getCurrentStaff).mockResolvedValue(restricted);
+    prismaMock.applicant.count.mockResolvedValue(0);
+
+    await expect(run(APPLICANT_ID)).rejects.toThrow(APPLICANT_ACCESS_DENIED);
+
+    expect(prismaMock.applicant.count).toHaveBeenCalledWith({
+      where: {
+        AND: [
+          { id: APPLICANT_ID },
+          { AND: [{ OR: [{ position_type: "gino" }, { position_type: null }] }] },
+        ],
+      },
+    });
+    expect(logPermissionDenied).toHaveBeenCalledWith({
+      staffId: STAFF_ID,
+      permission: "applicant_access",
+      targetType: "Applicant",
+      targetId: APPLICANT_ID,
+    });
+    expectNothingWritten();
+  });
+
+  it.each(operations)("%s: UUID でない id は拒否し、その値は記録に残さない", async (_name, run) => {
+    vi.mocked(getCurrentStaff).mockResolvedValue(mockStaff);
+
+    await expect(run("applicant-x")).rejects.toThrow(APPLICANT_ACCESS_DENIED);
+
+    expect(prismaMock.applicant.count).not.toHaveBeenCalled();
+    expect(logPermissionDenied).toHaveBeenCalledWith({
+      staffId: STAFF_ID,
+      permission: "applicant_access",
+      targetType: "Applicant",
+      targetId: undefined,
+    });
+    expectNothingWritten();
+  });
+});
+
+describe("createApplicant の職種区分の確認（FR095）", () => {
+  const staffWith = (position_type_access: "sogo" | "gino" | "both") =>
+    ({ id: STAFF_ID, role: "recruiter", position_type_access }) as never;
+  const form = (position_type: string) =>
+    buildForm({ last_name: "山田", first_name: "太郎", email: "a@example.com", position_type });
+
+  beforeEach(() => {
+    prismaMock.applicant.create.mockResolvedValue({ id: APPLICANT_ID } as never);
+  });
+
+  it.each(["both_sides", "SOGO", " sogo", "null"])("職種区分 %j は不正として作らない", async (value) => {
+    vi.mocked(getCurrentStaff).mockResolvedValue(staffWith("both"));
+    await expect(createApplicant(form(value))).rejects.toThrow("職種区分が不正です");
+    expect(prismaMock.applicant.create).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["sogo", "gino"],
+    ["gino", "sogo"],
+  ] as const)("%s だけのスタッフは %s の応募者を作れず、拒否を記録する", async (access, value) => {
+    vi.mocked(getCurrentStaff).mockResolvedValue(staffWith(access));
+
+    await expect(createApplicant(form(value))).rejects.toThrow("この職種区分の応募者は登録できません");
+
+    expect(logPermissionDenied).toHaveBeenCalledWith({
+      staffId: STAFF_ID,
+      permission: "applicant_access",
+      targetType: "Applicant",
+    });
+    expect(prismaMock.applicant.create).not.toHaveBeenCalled();
+    expect(prismaMock.applicantTag.createMany).not.toHaveBeenCalled();
+    expect(prismaMock.selection.create).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["sogo", "sogo", "sogo"],
+    ["sogo", "", null],
+    ["gino", "gino", "gino"],
+    ["gino", "", null],
+    ["both", "sogo", "sogo"],
+    ["both", "gino", "gino"],
+  ] as const)("%s のスタッフは職種区分 %j で作れる", async (access, value, saved) => {
+    vi.mocked(getCurrentStaff).mockResolvedValue(staffWith(access));
+
+    await createApplicant(form(value));
+
+    expect(prismaMock.applicant.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ position_type: saved }),
+    });
+    expect(logPermissionDenied).not.toHaveBeenCalled();
   });
 });

@@ -1,8 +1,10 @@
-import { describe, expect, it, vi } from "vitest";
-import { mockDeep, type DeepMockProxy } from "vitest-mock-extended";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { mockDeep, mockReset, type DeepMockProxy } from "vitest-mock-extended";
 import type { PrismaClient } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import { getCurrentStaff } from "@/lib/auth";
+import { logPermissionDenied } from "@/lib/security-log";
+import { APPLICANT_ACCESS_DENIED } from "@/lib/applicant-access";
 import { recordAuditLog } from "@/lib/audit-log";
 import { createCallLog, updateApplicantCallStatus } from "./call-log-actions";
 
@@ -15,10 +17,16 @@ vi.mock("@/lib/auth", () => ({
 vi.mock("@/lib/audit-log", () => ({
   recordAuditLog: vi.fn(),
 }));
+vi.mock("@/lib/security-log", () => ({
+  logPermissionDenied: vi.fn(),
+}));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 
 const prismaMock = prisma as unknown as DeepMockProxy<PrismaClient>;
-const mockStaff = { id: "staff-1", role: "admin" } as never;
+const APPLICANT_ID = "11111111-1111-4111-8111-111111111111";
+const STAFF_ID = "44444444-4444-4444-8444-444444444441";
+const STAFF_ID_2 = "44444444-4444-4444-8444-444444444442";
+const mockStaff = { id: STAFF_ID, role: "admin" } as never;
 
 function buildForm(fields: Record<string, string>) {
   const form = new FormData();
@@ -26,25 +34,32 @@ function buildForm(fields: Record<string, string>) {
   return form;
 }
 
+beforeEach(() => {
+  vi.resetAllMocks();
+  mockReset(prismaMock);
+  // 既定は「見てよい応募者」。拒否のテストでは 0 にする
+  prismaMock.applicant.count.mockResolvedValue(1);
+});
+
 describe("createCallLog", () => {
   it("未ログインなら例外を投げる", async () => {
     vi.mocked(getCurrentStaff).mockResolvedValue(null);
     await expect(
-      createCallLog("applicant-1", buildForm({ called_at: "2026-10-15T10:00", result: "不在" }))
+      createCallLog(APPLICANT_ID, buildForm({ called_at: "2026-10-15T10:00", result: "不在" }))
     ).rejects.toThrow("ログインが必要です");
     expect(prismaMock.callLog.create).not.toHaveBeenCalled();
   });
 
   it("閲覧のみロールでは権限エラーになる", async () => {
-    vi.mocked(getCurrentStaff).mockResolvedValue({ id: "staff-2", role: "viewer" } as never);
+    vi.mocked(getCurrentStaff).mockResolvedValue({ id: STAFF_ID_2, role: "viewer" } as never);
     await expect(
-      createCallLog("applicant-1", buildForm({ called_at: "2026-10-15T10:00", result: "不在" }))
+      createCallLog(APPLICANT_ID, buildForm({ called_at: "2026-10-15T10:00", result: "不在" }))
     ).rejects.toThrow("この操作を行う権限がありません");
   });
 
   it("架電日時が無ければ例外を投げる", async () => {
     vi.mocked(getCurrentStaff).mockResolvedValue(mockStaff);
-    await expect(createCallLog("applicant-1", buildForm({ result: "不在" }))).rejects.toThrow(
+    await expect(createCallLog(APPLICANT_ID, buildForm({ result: "不在" }))).rejects.toThrow(
       "架電日時を入力してください"
     );
   });
@@ -52,7 +67,7 @@ describe("createCallLog", () => {
   it("架電結果が無ければ例外を投げる", async () => {
     vi.mocked(getCurrentStaff).mockResolvedValue(mockStaff);
     await expect(
-      createCallLog("applicant-1", buildForm({ called_at: "2026-10-15T10:00" }))
+      createCallLog(APPLICANT_ID, buildForm({ called_at: "2026-10-15T10:00" }))
     ).rejects.toThrow("架電結果を選択してください");
   });
 
@@ -60,24 +75,24 @@ describe("createCallLog", () => {
     vi.mocked(getCurrentStaff).mockResolvedValue(mockStaff);
 
     await createCallLog(
-      "applicant-1",
+      APPLICANT_ID,
       buildForm({ called_at: "2026-10-15T10:00", result: "つながった", note: "来週再架電予定" })
     );
 
     expect(prismaMock.callLog.create).toHaveBeenCalledWith({
       data: {
-        applicant_id: "applicant-1",
-        staff_id: "staff-1",
+        applicant_id: APPLICANT_ID,
+        staff_id: STAFF_ID,
         called_at: new Date("2026-10-15T10:00"),
         result: "つながった",
         note: "来週再架電予定",
       },
     });
     expect(recordAuditLog).toHaveBeenCalledWith({
-      staffId: "staff-1",
+      staffId: STAFF_ID,
       action: "edit_applicant",
       targetType: "Applicant",
-      targetId: "applicant-1",
+      targetId: APPLICANT_ID,
       afterValue: { call_log: { called_at: "2026-10-15T10:00", result: "つながった" } },
     });
   });
@@ -85,7 +100,7 @@ describe("createCallLog", () => {
   it("内容が空ならnoteはnullで保存する", async () => {
     vi.mocked(getCurrentStaff).mockResolvedValue(mockStaff);
 
-    await createCallLog("applicant-1", buildForm({ called_at: "2026-10-15T10:00", result: "不在" }));
+    await createCallLog(APPLICANT_ID, buildForm({ called_at: "2026-10-15T10:00", result: "不在" }));
 
     expect(prismaMock.callLog.create).toHaveBeenCalledWith({
       data: expect.objectContaining({ note: null }),
@@ -96,15 +111,15 @@ describe("createCallLog", () => {
 describe("updateApplicantCallStatus", () => {
   it("未ログインなら例外を投げる", async () => {
     vi.mocked(getCurrentStaff).mockResolvedValue(null);
-    await expect(updateApplicantCallStatus("applicant-1", "callback_needed")).rejects.toThrow(
+    await expect(updateApplicantCallStatus(APPLICANT_ID, "callback_needed")).rejects.toThrow(
       "ログインが必要です"
     );
     expect(prismaMock.applicant.update).not.toHaveBeenCalled();
   });
 
   it("閲覧のみロールでは権限エラーになる", async () => {
-    vi.mocked(getCurrentStaff).mockResolvedValue({ id: "staff-2", role: "viewer" } as never);
-    await expect(updateApplicantCallStatus("applicant-1", "callback_needed")).rejects.toThrow(
+    vi.mocked(getCurrentStaff).mockResolvedValue({ id: STAFF_ID_2, role: "viewer" } as never);
+    await expect(updateApplicantCallStatus(APPLICANT_ID, "callback_needed")).rejects.toThrow(
       "この操作を行う権限がありません"
     );
   });
@@ -112,18 +127,70 @@ describe("updateApplicantCallStatus", () => {
   it("call_statusを更新し監査ログを記録する", async () => {
     vi.mocked(getCurrentStaff).mockResolvedValue(mockStaff);
 
-    await updateApplicantCallStatus("applicant-1", "no_answer");
+    await updateApplicantCallStatus(APPLICANT_ID, "no_answer");
 
     expect(prismaMock.applicant.update).toHaveBeenCalledWith({
-      where: { id: "applicant-1" },
+      where: { id: APPLICANT_ID },
       data: { call_status: "no_answer" },
     });
     expect(recordAuditLog).toHaveBeenCalledWith({
-      staffId: "staff-1",
+      staffId: STAFF_ID,
       action: "edit_applicant",
       targetType: "Applicant",
-      targetId: "applicant-1",
+      targetId: APPLICANT_ID,
       afterValue: { call_status: "no_answer" },
     });
+  });
+});
+
+describe("見てよい応募者かの確認", () => {
+  const restricted = { id: STAFF_ID, role: "recruiter", position_type_access: "gino" } as never;
+  const operations: [string, (id: string) => Promise<unknown>][] = [
+    ["createCallLog", (id: string) => createCallLog(id, buildForm({ called_at: "2026-10-15T10:00", result: "不在" }))],
+    ["updateApplicantCallStatus", (id: string) => updateApplicantCallStatus(id, "no_answer")],
+  ];
+
+  function expectNothingWritten() {
+    expect(prismaMock.callLog.create).not.toHaveBeenCalled();
+    expect(prismaMock.applicant.update).not.toHaveBeenCalled();
+    expect(recordAuditLog).not.toHaveBeenCalled();
+  }
+
+  it.each(operations)("%s: 別の職種区分の応募者は拒否して記録し、何も書き込まない", async (_name, run) => {
+    vi.mocked(getCurrentStaff).mockResolvedValue(restricted);
+    prismaMock.applicant.count.mockResolvedValue(0);
+
+    await expect(run(APPLICANT_ID)).rejects.toThrow(APPLICANT_ACCESS_DENIED);
+
+    expect(prismaMock.applicant.count).toHaveBeenCalledWith({
+      where: {
+        AND: [
+          { id: APPLICANT_ID },
+          { AND: [{ OR: [{ position_type: "gino" }, { position_type: null }] }] },
+        ],
+      },
+    });
+    expect(logPermissionDenied).toHaveBeenCalledWith({
+      staffId: STAFF_ID,
+      permission: "applicant_access",
+      targetType: "Applicant",
+      targetId: APPLICANT_ID,
+    });
+    expectNothingWritten();
+  });
+
+  it.each(operations)("%s: UUID でない id は拒否し、その値は記録に残さない", async (_name, run) => {
+    vi.mocked(getCurrentStaff).mockResolvedValue(mockStaff);
+
+    await expect(run("applicant-x")).rejects.toThrow(APPLICANT_ACCESS_DENIED);
+
+    expect(prismaMock.applicant.count).not.toHaveBeenCalled();
+    expect(logPermissionDenied).toHaveBeenCalledWith({
+      staffId: STAFF_ID,
+      permission: "applicant_access",
+      targetType: "Applicant",
+      targetId: undefined,
+    });
+    expectNothingWritten();
   });
 });

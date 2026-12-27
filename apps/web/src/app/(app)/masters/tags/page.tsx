@@ -19,12 +19,12 @@ import {
 } from "@/components/ui/table";
 import { createTag, deleteTag } from "./actions";
 import { DeleteButton } from "@/components/delete-button";
-import { getCurrentStaff } from "@/lib/auth";
+import { requireStaff } from "@/lib/auth";
 import { canManage } from "@/lib/permissions";
 
 export default async function TagsPage() {
-  const staff = await getCurrentStaff();
-  const canEdit = staff ? canManage(staff) : false;
+  const staff = await requireStaff();
+  const canEdit = canManage(staff);
 
   const tags = await prisma.tag.findMany({
     include: { creator: { select: { name: true } } },

@@ -8,6 +8,7 @@ import {
   isAdmin,
   isRestrictedToOwnApplicants,
   canViewAnalytics,
+  canExport,
   restrictedPositionType,
   canAccessPositionType,
   assertCanManage,
@@ -137,5 +138,16 @@ describe("権限拒否の記録（監視ルール §3.2）", () => {
     vi.mocked(logPermissionDenied).mockClear();
     assertCanManage(staff("recruiter"));
     expect(logPermissionDenied).not.toHaveBeenCalled();
+  });
+});
+
+describe("canExport", () => {
+  it.each([
+    ["admin", true],
+    ["recruiter", true],
+    ["interviewer", false],
+    ["viewer", false],
+  ] as const)("%s は %s", (role, expected) => {
+    expect(canExport(staff(role))).toBe(expected);
   });
 });

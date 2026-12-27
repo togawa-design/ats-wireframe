@@ -13,7 +13,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { getCurrentStaff } from "@/lib/auth";
+import { requireStaff } from "@/lib/auth";
 import { isAdmin } from "@/lib/permissions";
 import { logPermissionDenied } from "@/lib/security-log";
 import { inviteStaff } from "./actions";
@@ -24,7 +24,7 @@ import { POSITION_ACCESS_LABELS } from "./position-access-labels";
 import { ActiveToggle } from "./active-toggle";
 
 export default async function UsersPage() {
-  const currentStaff = await getCurrentStaff();
+  const currentStaff = await requireStaff();
   if (!currentStaff || !isAdmin(currentStaff)) {
     if (currentStaff) await logPermissionDenied({ staffId: currentStaff.id, permission: "admin", targetType: "/users" });
     redirect("/");

@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
+import { accessibleApplicantWhere } from "@/lib/applicant-access";
 import { getCurrentStaff } from "@/lib/auth";
 import { assertCanSendLine } from "@/lib/permissions";
 import { sendTextMessage, describeLineSendError } from "@/lib/line/client";
@@ -142,6 +143,8 @@ export async function sendSurvey(surveyId: string, formData: FormData): Promise<
       line_user_id: { not: null },
       ...(tagId ? { tags: { some: { tag_id: tagId } } } : {}),
       survey_recipients: { none: { survey_id: surveyId } },
+      // 送れるのは、自分が見てよい応募者だけ（職種区分・面接官の担当）
+      AND: [accessibleApplicantWhere(staff)],
     },
     select: { id: true, line_user_id: true },
   });
@@ -192,7 +195,13 @@ export async function remindSurvey(surveyId: string): Promise<SurveySendResult> 
   }
 
   const unresponded = await prisma.surveyRecipient.findMany({
-    where: { survey_id: surveyId, applicant: { survey_responses: { none: { survey_id: surveyId } } } },
+    where: {
+      survey_id: surveyId,
+      applicant: {
+        survey_responses: { none: { survey_id: surveyId } },
+        AND: [accessibleApplicantWhere(staff)],
+      },
+    },
     include: { applicant: { select: { id: true, line_user_id: true } } },
   });
 

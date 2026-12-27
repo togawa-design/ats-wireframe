@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 import { prisma } from "@/lib/prisma";
+import { accessibleApplicantWhere } from "@/lib/applicant-access";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Table,
@@ -10,13 +11,13 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { SendForm } from "./send-form";
-import { getCurrentStaff } from "@/lib/auth";
+import { requireStaff } from "@/lib/auth";
 import { canSendLine } from "@/lib/permissions";
 import { logPermissionDenied } from "@/lib/security-log";
 import { getBroadcastHistory } from "@/lib/line/broadcast-history";
 
 export default async function LineSendPage() {
-  const staff = await getCurrentStaff();
+  const staff = await requireStaff();
   if (!staff || !canSendLine(staff)) {
     if (staff) await logPermissionDenied({ staffId: staff.id, permission: "send_line", targetType: "/line-send" });
     redirect("/");
@@ -24,7 +25,9 @@ export default async function LineSendPage() {
 
   const [tags, recipientCount, history] = await Promise.all([
     prisma.tag.findMany({ orderBy: { name: "asc" } }),
-    prisma.applicant.count({ where: { hire_type: "new_grad", line_user_id: { not: null } } }),
+    prisma.applicant.count({
+      where: { hire_type: "new_grad", line_user_id: { not: null }, AND: [accessibleApplicantWhere(staff)] },
+    }),
     getBroadcastHistory(),
   ]);
 

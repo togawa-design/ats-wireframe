@@ -66,7 +66,7 @@ describe("sendBulkLineMessage", () => {
     );
 
     expect(prismaMock.applicant.findMany).toHaveBeenCalledWith({
-      where: { hire_type: "new_grad", line_user_id: { not: null } },
+      where: { hire_type: "new_grad", line_user_id: { not: null }, AND: [{ AND: [] }] },
       select: { id: true, last_name: true, first_name: true, line_user_id: true },
     });
     expect(prismaMock.lineBroadcast.create).toHaveBeenCalledWith({
@@ -116,6 +116,7 @@ describe("sendBulkLineMessage", () => {
         hire_type: "new_grad",
         line_user_id: { not: null },
         tags: { some: { tag_id: "tag-1" } },
+        AND: [{ AND: [] }],
       },
       select: { id: true, last_name: true, first_name: true, line_user_id: true },
     });
@@ -147,4 +148,30 @@ describe("sendBulkLineMessage", () => {
       data: { sent_count: 0 },
     });
   });
+});
+
+describe("sendBulkLineMessage の送信先の絞り込み", () => {
+  it.each(["sogo", "gino"] as const)(
+    "職種区分 %s の採用担当の送信先は、その区分と未設定の応募者だけ",
+    async (access) => {
+      vi.mocked(getCurrentStaff).mockResolvedValue({
+        id: "staff-1",
+        role: "recruiter",
+        position_type_access: access,
+      } as never);
+      prismaMock.applicant.findMany.mockResolvedValue([]);
+      prismaMock.lineBroadcast.create.mockResolvedValue({ id: "broadcast-1" } as never);
+
+      await sendBulkLineMessage(buildForm({ text: "hi", tag_id: "tag-1" }));
+
+      expect(prismaMock.applicant.findMany).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            tags: { some: { tag_id: "tag-1" } },
+            AND: [{ AND: [{ OR: [{ position_type: access }, { position_type: null }] }] }],
+          }),
+        })
+      );
+    }
+  );
 });

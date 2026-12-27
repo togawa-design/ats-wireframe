@@ -4,15 +4,15 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { getCurrentStaff } from "@/lib/auth";
+import { requireStaff } from "@/lib/auth";
 import { canManage } from "@/lib/permissions";
 import { addStage } from "./actions";
 import { StageRow } from "./stage-row";
 import { STAGE_TYPE_LABELS } from "./stage-labels";
 
 export default async function SelectionFlowsPage() {
-  const staff = await getCurrentStaff();
-  const canEdit = staff ? canManage(staff) : false;
+  const staff = await requireStaff();
+  const canEdit = canManage(staff);
 
   const flows = await prisma.selectionFlow.findMany({
     include: { stages: { orderBy: { order: "asc" } } },

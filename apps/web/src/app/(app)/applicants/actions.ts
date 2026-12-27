@@ -3,8 +3,10 @@
 import { randomBytes } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
+import { assertApplicantAccessible } from "@/lib/applicant-access";
 import { getCurrentStaff } from "@/lib/auth";
-import { assertCanManage } from "@/lib/permissions";
+import { assertCanManage, canAccessPositionType } from "@/lib/permissions";
+import { logPermissionDenied } from "@/lib/security-log";
 import { createDefaultSelection } from "@/lib/selection";
 import type { ApplicantType, HireType, PositionType } from "@/generated/prisma/client";
 
@@ -27,6 +29,14 @@ export async function createApplicant(formData: FormData) {
   const hire_type = String(formData.get("hire_type") ?? "new_grad") as HireType;
   const positionTypeRaw = String(formData.get("position_type") ?? "");
   const tagIds = formData.getAll("tag_ids").map(String).filter(Boolean);
+  if (positionTypeRaw && positionTypeRaw !== "sogo" && positionTypeRaw !== "gino") {
+    throw new Error("職種区分が不正です");
+  }
+  // 自分が扱えない職種区分の応募者は作れない（FR095）
+  if (!canAccessPositionType(staff, (positionTypeRaw || null) as PositionType | null)) {
+    await logPermissionDenied({ staffId: staff.id, permission: "applicant_access", targetType: "Applicant" });
+    throw new Error("この職種区分の応募者は登録できません");
+  }
 
   const applicant = await prisma.applicant.create({
     data: {
@@ -62,6 +72,7 @@ export async function deleteApplicant(id: string) {
   const staff = await getCurrentStaff();
   if (!staff) throw new Error("ログインが必要です");
   assertCanManage(staff);
+  await assertApplicantAccessible(staff, id);
 
   await prisma.applicant.delete({ where: { id } });
   revalidatePath("/applicants");
@@ -72,6 +83,7 @@ export async function issueLineRegistrationToken(applicantId: string) {
   const staff = await getCurrentStaff();
   if (!staff) throw new Error("ログインが必要です");
   assertCanManage(staff);
+  await assertApplicantAccessible(staff, applicantId);
 
   const token = randomBytes(32).toString("hex");
   const now = new Date();

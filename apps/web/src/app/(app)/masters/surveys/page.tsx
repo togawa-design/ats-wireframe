@@ -10,13 +10,13 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { getCurrentStaff } from "@/lib/auth";
+import { requireStaff } from "@/lib/auth";
 import { canSendLine } from "@/lib/permissions";
 import { CreateSurveyForm } from "./create-form";
 
 export default async function SurveysPage() {
-  const staff = await getCurrentStaff();
-  const canEdit = staff ? canSendLine(staff) : false;
+  const staff = await requireStaff();
+  const canEdit = canSendLine(staff);
 
   const surveys = await prisma.survey.findMany({
     include: { _count: { select: { recipients: true, responses: true } } },
