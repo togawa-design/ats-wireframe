@@ -86,6 +86,31 @@ describe("logSecurityEvent", () => {
   });
 });
 
+describe("applicant.deleted", () => {
+  it("ファイルの後始末の失敗は、severity ERROR と reason を付けて出す", async () => {
+    await mockHeaders([]);
+    const log = captureLog();
+
+    await logSecurityEvent({
+      event: "applicant.deleted",
+      result: "failure",
+      severity: "ERROR",
+      reason: "file_cleanup_failed",
+      message: "m",
+      targetType: "Applicant",
+      targetId: "applicant-1",
+    });
+
+    expect(log.lastLine()).toMatchObject({
+      severity: "ERROR",
+      event: "applicant.deleted",
+      result: "failure",
+      reason: "file_cleanup_failed",
+      targetId: "applicant-1",
+    });
+  });
+});
+
 describe("logAuthFailed / logPermissionDenied", () => {
   it("auth.failed に理由を付けて出す", async () => {
     await mockHeaders([]);

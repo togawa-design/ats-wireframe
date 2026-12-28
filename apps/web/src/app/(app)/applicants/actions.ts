@@ -6,7 +6,8 @@ import { prisma } from "@/lib/prisma";
 import { assertApplicantAccessible } from "@/lib/applicant-access";
 import { getCurrentStaff } from "@/lib/auth";
 import { assertCanManage, canAccessPositionType } from "@/lib/permissions";
-import { logPermissionDenied } from "@/lib/security-log";
+import { deleteApplicantFiles } from "@/lib/firebase/storage";
+import { logPermissionDenied, logSecurityEvent } from "@/lib/security-log";
 import { createDefaultSelection } from "@/lib/selection";
 import type { ApplicantType, HireType, PositionType } from "@/generated/prisma/client";
 
@@ -75,6 +76,31 @@ export async function deleteApplicant(id: string) {
   await assertApplicantAccessible(staff, id);
 
   await prisma.applicant.delete({ where: { id } });
+  await logSecurityEvent({
+    event: "applicant.deleted",
+    result: "success",
+    message: "応募者を削除しました",
+    staffId: staff.id,
+    targetType: "Applicant",
+    targetId: id,
+  });
+
+  // ファイルは DB の削除の後に消す。先に消すと、DB の削除が失敗したときに書類だけが失われる。
+  // 消せなかったときは ERROR のログを残し、削除そのものは成功として扱う（DB からは消えている）
+  try {
+    await deleteApplicantFiles(id);
+  } catch {
+    await logSecurityEvent({
+      event: "applicant.deleted",
+      result: "failure",
+      severity: "ERROR",
+      reason: "file_cleanup_failed",
+      message: "応募者は削除したが、書類のファイルを消せませんでした（手で消す必要あり）",
+      staffId: staff.id,
+      targetType: "Applicant",
+      targetId: id,
+    });
+  }
   revalidatePath("/applicants");
 }
 

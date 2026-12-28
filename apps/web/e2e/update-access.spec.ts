@@ -14,6 +14,7 @@ const run = `${Date.now()}`;
 
 const STAFF = {
   recruiterGino: { role: "recruiter", access: "gino" },
+  recruiterSogo: { role: "recruiter", access: "sogo" },
   interviewer: { role: "interviewer", access: "both" },
   viewer: { role: "viewer", access: "both" },
 } as const;
@@ -232,6 +233,51 @@ test("アンケートの詳細は、見てよい応募者の回答だけを出�
   await expect(page.getByText("回答状況: 2/2件")).toBeVisible();
 });
 
+test("アンケートの一覧の送信数・回答数は、見てよい応募者の分だけを数える", async ({ page }) => {
+  const expectCounts = async (target: Page, title: string, sent: string, answered: string) => {
+    const cells = target.getByRole("row").filter({ has: target.getByRole("link", { name: title, exact: true }) }).getByRole("cell");
+    // タイトル・ステータス・質問数・送信数・回答数
+    await expect(cells.nth(3)).toHaveText(sent);
+    await expect(cells.nth(4)).toHaveText(answered);
+  };
+  const both = `権限アンケート${run}`;
+  const sogoOnly = `総合職のみアンケート${run}`;
+
+  for (const [key, counts] of [
+    ["recruiterGino", ["1", "0"]],
+    ["interviewer", ["1", "0"]], // 担当は unset だけ
+    ["viewer", ["2", "1"]],
+  ] as const) {
+    const staffPage = await contexts[key].newPage();
+    await staffPage.goto("/masters/surveys");
+    await expectCounts(staffPage, both, counts[0], counts[0]);
+    await expectCounts(staffPage, sogoOnly, counts[1], counts[1]);
+    await staffPage.close();
+  }
+
+  await page.goto("/masters/surveys");
+  await expectCounts(page, both, "2", "2");
+  await expectCounts(page, sogoOnly, "1", "1");
+});
+
+test("新規登録フォームの職種区分は、扱える区分だけを選べる", async ({ page }) => {
+  const options = (target: Page) =>
+    target.getByRole("form", { name: "新規応募者登録フォーム" }).locator('select[name="position_type"] option');
+
+  for (const [key, labels] of [
+    ["recruiterGino", ["(未設定)", "技能職"]],
+    ["recruiterSogo", ["(未設定)", "総合職"]],
+  ] as const) {
+    const staffPage = await contexts[key].newPage();
+    await staffPage.goto("/applicants");
+    await expect(options(staffPage)).toHaveText([...labels]);
+    await staffPage.close();
+  }
+
+  await page.goto("/applicants");
+  await expect(options(page)).toHaveText(["(未設定)", "総合職", "技能職"]);
+});
+
 test("別の職種区分の採用担当は、架電の記録・登録リンクの発行・削除ができない", async ({ page, context }) => {
   const { sogo, removable } = seeded.applicants;
   await open(page, `/applicants/${sogo.id}`);
@@ -254,6 +300,7 @@ test("別の職種区分の採用担当は、架電の記録・登録リンク�
   const removableRow = page.getByRole("row").filter({ hasText: removable.name });
   page.once("dialog", (dialog) => dialog.accept());
   const remove = await capture(page, () => removableRow.getByRole("button", { name: "削除" }).click());
+  expect(state()[removable.id].tokens).toBe(1);
   await expectOnlyAdminCan(context, contexts.recruiterGino, remove, (after) =>
     expect(after[removable.id]).toBeUndefined()
   );

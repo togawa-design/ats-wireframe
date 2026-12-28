@@ -3,7 +3,9 @@ import { mockDeep, mockReset, type DeepMockProxy } from "vitest-mock-extended";
 import type { PrismaClient } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import { getCurrentStaff } from "@/lib/auth";
-import { logPermissionDenied } from "@/lib/security-log";
+import { logPermissionDenied, logSecurityEvent } from "@/lib/security-log";
+import { deleteApplicantFiles } from "@/lib/firebase/storage";
+import { revalidatePath } from "next/cache";
 import { APPLICANT_ACCESS_DENIED } from "@/lib/applicant-access";
 import { createApplicant, deleteApplicant, issueLineRegistrationToken } from "./actions";
 
@@ -15,6 +17,10 @@ vi.mock("@/lib/auth", () => ({
 }));
 vi.mock("@/lib/security-log", () => ({
   logPermissionDenied: vi.fn(),
+  logSecurityEvent: vi.fn(),
+}));
+vi.mock("@/lib/firebase/storage", () => ({
+  deleteApplicantFiles: vi.fn(),
 }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 
@@ -142,16 +148,81 @@ describe("createApplicant (Selection自動作成)", () => {
 });
 
 describe("deleteApplicant", () => {
-  it("未ログインなら例外を投げる", async () => {
+  const successLog = {
+    event: "applicant.deleted",
+    result: "success",
+    message: "応募者を削除しました",
+    staffId: STAFF_ID,
+    targetType: "Applicant",
+    targetId: APPLICANT_ID,
+  };
+  const order = (fn: unknown) => vi.mocked(fn as () => void).mock.invocationCallOrder[0];
+
+  function expectNotDeleted() {
+    expect(deleteApplicantFiles).not.toHaveBeenCalled();
+    expect(logSecurityEvent).not.toHaveBeenCalled();
+    expect(revalidatePath).not.toHaveBeenCalled();
+  }
+
+  it("未ログインなら例外を投げ、DB もファイルも消さない", async () => {
     vi.mocked(getCurrentStaff).mockResolvedValue(null);
     await expect(deleteApplicant(APPLICANT_ID)).rejects.toThrow("ログインが必要です");
     expect(prismaMock.applicant.delete).not.toHaveBeenCalled();
+    expectNotDeleted();
   });
 
-  it("ログイン済みなら指定IDの応募者を削除する", async () => {
-    vi.mocked(getCurrentStaff).mockResolvedValue(mockStaff);
+  it.each(["viewer", "interviewer"])("%s は削除できず、ファイルも消さない", async (role) => {
+    vi.mocked(getCurrentStaff).mockResolvedValue({ id: STAFF_ID_2, role } as never);
+    await expect(deleteApplicant(APPLICANT_ID)).rejects.toThrow("この操作を行う権限がありません");
+    expect(prismaMock.applicant.delete).not.toHaveBeenCalled();
+    expectNotDeleted();
+  });
+
+  it.each(["admin", "recruiter"])("%s は DB → ログ → ファイルの順に削除する", async (role) => {
+    vi.mocked(getCurrentStaff).mockResolvedValue({ id: STAFF_ID, role } as never);
+
     await deleteApplicant(APPLICANT_ID);
+
     expect(prismaMock.applicant.delete).toHaveBeenCalledWith({ where: { id: APPLICANT_ID } });
+    expect(deleteApplicantFiles).toHaveBeenCalledTimes(1);
+    expect(deleteApplicantFiles).toHaveBeenCalledWith(APPLICANT_ID);
+    expect(logSecurityEvent).toHaveBeenCalledTimes(1);
+    expect(logSecurityEvent).toHaveBeenCalledWith(successLog);
+    expect(order(prismaMock.applicant.delete)).toBeLessThan(order(logSecurityEvent));
+    expect(order(prismaMock.applicant.delete)).toBeLessThan(order(deleteApplicantFiles));
+    expect(revalidatePath).toHaveBeenCalledWith("/applicants");
+  });
+
+  it("DB の削除が失敗したら例外にして、ファイルは消さず、成功のログも出さない", async () => {
+    vi.mocked(getCurrentStaff).mockResolvedValue(mockStaff);
+    prismaMock.applicant.delete.mockRejectedValue(new Error("db failed"));
+
+    await expect(deleteApplicant(APPLICANT_ID)).rejects.toThrow("db failed");
+
+    expectNotDeleted();
+  });
+
+  it.each([
+    ["Error", new Error("applicants/secret-name.pdf を消せない")],
+    // force: true の deleteFiles は、失敗したファイルのエラーを配列にして返す
+    ["エラーの配列", [new Error("a"), new Error("b")]],
+  ])("ファイルの削除が失敗（%s）しても削除は成功とし、ERROR のログを残す", async (_name, error) => {
+    vi.mocked(getCurrentStaff).mockResolvedValue(mockStaff);
+    vi.mocked(deleteApplicantFiles).mockRejectedValue(error);
+
+    await expect(deleteApplicant(APPLICANT_ID)).resolves.toBeUndefined();
+
+    expect(logSecurityEvent).toHaveBeenCalledTimes(2);
+    expect(logSecurityEvent).toHaveBeenNthCalledWith(1, successLog);
+    expect(logSecurityEvent).toHaveBeenNthCalledWith(2, {
+      ...successLog,
+      result: "failure",
+      severity: "ERROR",
+      reason: "file_cleanup_failed",
+      // 例外の中身（ファイル名など）はログに入れない
+      message: "応募者は削除したが、書類のファイルを消せませんでした（手で消す必要あり）",
+    });
+    expect(revalidatePath).toHaveBeenCalledWith("/applicants");
   });
 });
 
@@ -214,6 +285,7 @@ describe("見てよい応募者かの確認", () => {
 
   function expectNothingWritten() {
     expect(prismaMock.applicant.delete).not.toHaveBeenCalled();
+    expect(deleteApplicantFiles).not.toHaveBeenCalled();
     expect(prismaMock.lineRegistrationToken.updateMany).not.toHaveBeenCalled();
     expect(prismaMock.lineRegistrationToken.create).not.toHaveBeenCalled();
     expect(prismaMock.$transaction).not.toHaveBeenCalled();
