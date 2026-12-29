@@ -1,6 +1,6 @@
 # E2E・手元の開発用の PostgreSQL。本番の Cloud SQL と同じく pg_bigm を使えるようにする（ADR-0002）。
 # 版を固定したソースを取り、チェックサムを確かめてからビルドする。ビルドの道具は最終のイメージに残さない。
-# pg_bigm の版は kanshi の台帳で決める。変えるときは版とチェックサムを一緒に変える。
+# 版を上げるときは pg_bigm のリリースノートを確かめ、版とチェックサムを一緒に変える。
 ARG PG_MAJOR=16
 FROM postgres:${PG_MAJOR}-bookworm AS build
 ARG PG_MAJOR

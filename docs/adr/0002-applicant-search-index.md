@@ -40,7 +40,7 @@
 | **このフラグの変更は再起動が必要**（表の再起動の欄が Yes） | [フラグの一覧](https://docs.cloud.google.com/sql/docs/postgres/flags) |
 | `CREATE EXTENSION` は `cloudsqlsuperuser` のロールが必要 | 拡張の一覧 |
 | `LIKE` だけに効き、`ILIKE` には効かない。索引の誤った候補は `pg_bigm.enable_recheck`（既定 on）で取り除くので、off にしない | [pg_bigm の文書](https://github.com/pgbigm/pg_bigm/blob/master/docs/pg_bigm_en.md) |
-| PostgreSQL 16 は試験済み。リリースごとに不具合の修正があるので、使う版は kanshi の台帳で管理する | [リリース](https://github.com/pgbigm/pg_bigm/releases) |
+| PostgreSQL 16 は試験済み。リリースごとに不具合の修正があるので、版を上げるときはリリースノートを確かめる | [リリース](https://github.com/pgbigm/pg_bigm/releases) |
 
 ## 理由
 
@@ -99,7 +99,7 @@ A の注意点。
 |---|---|
 | 土台 | `postgres:16-bookworm`（Debian 系。ロケールの振る舞いを本番に近づける） |
 | 入れ方 | 版を固定したソースを取り、チェックサムを確かめて、`postgresql-server-dev-16` で `make USE_PGXS=1` と `make USE_PGXS=1 install`。多段ビルドにして、ビルドの道具は残さない |
-| 版 | kanshi の台帳で決めた版（`e2e/postgres.Dockerfile` の `PG_BIGM_VERSION`） |
+| 版 | `e2e/postgres.Dockerfile` の `PG_BIGM_VERSION` で固定する。上げるときは pg_bigm のリリースノートを確かめる |
 | 起動 | `shared_preload_libraries=pg_bigm` を指定する |
 | 手元の開発 | 同じイメージを使う |
 
@@ -174,7 +174,7 @@ n は全件、m は検索語に当たる件数です。
 - 費用: 新しい有料サービスはありません。索引と 2 列の分だけ DB の容量が増えます（4 万件で索引が約 5MB。上の「実測」）
 - 可用性: 導入のときと、戻すときに、DB の再起動があります。重い処理は画面の操作に足しません
 - CSV 取り込みなどのまとめた書き込みは、GIN の更新の分だけ遅くなります
-- 開発: DB のイメージを自分で作ります。pg_bigm の更新と PostgreSQL の版上げのとき、本番と手元の版をそろえます
+- 開発: DB のイメージを自分で作ります。pg_bigm の更新と PostgreSQL の版上げのとき、pg_bigm のリリースノートを確かめて手元の版を見直します
 - コード: 2 つの検索と単体テストの期待値、`schema.prisma`、マイグレーション、E2E の DB、`TESTING.md`
 - レビュー: 個人情報の列が増えるので、実装の PR は `security` にも見てもらいます
 
@@ -207,7 +207,7 @@ n は全件、m は検索語に当たる件数です。
 - 2 文字の姓・まれな語・メールの一部では、面接の候補（関連をまたぐ条件）でも pg_bigm の索引が使われます。多くの行に当たる語では、全件の走査や作成日の索引を DB が選ぶことがあります
 - 4 万件では、表が小さいので、DB が索引ではなく全件の走査を選ぶことがあります。それでも 4 列の ILIKE より速く、予算に収まります
 - Prisma 7 の `ops: raw("gin_bigm_ops")` で書いた索引は、マイグレーションと差分が出ません
-- 検索語の `_` は常にエスケープして文字として探します。`_` をワイルドカードとして使う検索を足すときは、使っている pg_bigm の版の不具合を確かめます
+- 検索語の `_` は常にエスケープして文字として探します。`_` をワイルドカードとして使う検索を足すときは、pg_bigm のリリースノートを確かめます
 - 索引の大きさは、4 万件で約 5MB（表は約 8MB）
 
 ## 確かめていないこと
