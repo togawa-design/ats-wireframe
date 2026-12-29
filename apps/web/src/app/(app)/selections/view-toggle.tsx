@@ -1,38 +1,28 @@
-"use client";
+import Link from "next/link";
+import { buttonVariants } from "@/components/ui/button";
 
-import { useState, type ReactNode } from "react";
-import { Button } from "@/components/ui/button";
+export type SelectionsView = "list" | "kanban";
 
-export function ViewToggle({
-  listView,
-  kanbanView,
-}: {
-  listView: ReactNode;
-  kanbanView: ReactNode;
-}) {
-  const [view, setView] = useState<"list" | "kanban">("kanban");
-
+/** カンバンとリストの切り替え。URL（?view=）で持つので、ページ送りや戻るでも表示が保たれる。 */
+export function ViewToggle({ view, canUseKanban }: { view: SelectionsView; canUseKanban: boolean }) {
+  const linkClass = (active: boolean) =>
+    buttonVariants({ variant: active ? "default" : "outline", size: "sm", className: "h-11 px-4 sm:h-8" });
   return (
-    <div className="flex flex-col gap-3">
-      <div className="flex gap-1.5">
-        <Button
-          type="button"
-          variant={view === "kanban" ? "default" : "outline"}
-          size="sm"
-          onClick={() => setView("kanban")}
-        >
+    <nav aria-label="表示の切り替え" className="flex gap-1.5">
+      {canUseKanban ? (
+        <Link href="/selections" className={linkClass(view === "kanban")} aria-current={view === "kanban" ? "page" : undefined}>
           カンバン
-        </Button>
-        <Button
-          type="button"
-          variant={view === "list" ? "default" : "outline"}
-          size="sm"
-          onClick={() => setView("list")}
-        >
-          リスト
-        </Button>
-      </div>
-      {view === "kanban" ? kanbanView : listView}
-    </div>
+        </Link>
+      ) : (
+        <span className="self-center text-xs text-muted-foreground">カンバンでの操作には編集権限が必要です。</span>
+      )}
+      <Link
+        href="/selections?view=list"
+        className={linkClass(view === "list")}
+        aria-current={view === "list" ? "page" : undefined}
+      >
+        リスト
+      </Link>
+    </nav>
   );
 }

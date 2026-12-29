@@ -113,7 +113,7 @@ async function open(page: Page, url: string) {
 
 async function openList(page: Page) {
   await open(page, "/selections");
-  await page.getByRole("button", { name: "リスト" }).click();
+  await page.getByRole("link", { name: "リスト" }).click();
 }
 
 test.describe.configure({ mode: "serial" });
@@ -223,14 +223,14 @@ test("アンケートの詳細は、見てよい応募者の回答だけを出�
   const restricted = await contexts.recruiterGino.newPage();
   await restricted.goto(url);
   await expect(restricted.getByText(`回答-unset${run}`)).toBeVisible();
-  await expect(restricted.getByText("回答状況: 1/1件")).toBeVisible();
+  await expect(restricted.getByText("回答 1 名／送信 1 名")).toBeVisible();
   // 画面に出さないだけでなく、ページの中身にも含めない
   expect(await restricted.content()).not.toContain(`回答-sogo${run}`);
   await restricted.close();
 
   await page.goto(url);
   await expect(page.getByText(`回答-sogo${run}`)).toBeVisible();
-  await expect(page.getByText("回答状況: 2/2件")).toBeVisible();
+  await expect(page.getByText("回答 2 名／送信 2 名")).toBeVisible();
 });
 
 test("アンケートの一覧の送信数・回答数は、見てよい応募者の分だけを数える", async ({ page }) => {

@@ -458,6 +458,8 @@ model Selection {
   current_stage_id String          @db.Uuid
   result           SelectionResult @default(pending)
   assigned_to      String?         @db.Uuid
+  /// 選考の一覧・カンバンを新しい順に並べるため（既存の行は応募者の登録日時で埋めた）
+  created_at       DateTime        @default(now())
 
   applicant     Applicant          @relation(fields: [applicant_id], references: [id], onDelete: Cascade)
   flow          SelectionFlow      @relation(fields: [flow_id], references: [id])
@@ -468,6 +470,8 @@ model Selection {
 
   @@index([current_stage_id], map: "selection_stage_idx")
   @@index([result], map: "selection_result_idx")
+  @@index([created_at(sort: Desc), id(sort: Desc)], map: "selection_created_idx")
+  @@index([current_stage_id, created_at(sort: Desc), id(sort: Desc)], map: "selection_stage_created_idx")
 }
 
 /// 選考履歴ログ(追記のみ)。
@@ -669,4 +673,5 @@ model SurveyResponse {
   applicant Applicant @relation(fields: [applicant_id], references: [id], onDelete: Cascade)
 
   @@unique([survey_id, applicant_id])
+  @@index([survey_id, submitted_at(sort: Desc), id(sort: Desc)], map: "survey_response_submitted_idx")
 }

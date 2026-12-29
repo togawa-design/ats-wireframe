@@ -10,7 +10,7 @@ import {
   getSchoolBreakdown,
   getOfferAndAcceptanceSelections,
   countOfferAndAcceptanceSelections,
-  getAllApplicantsForExport,
+  iterateApplicantsForExport,
 } from "./analytics";
 
 vi.mock("@/lib/prisma", () => ({
@@ -352,23 +352,23 @@ describe("FR095: 職種区分によるアクセス制限", () => {
     );
   });
 
-  it("getAllApplicantsForExportは指定した職種区分でApplicantを絞り込む", async () => {
+  it("iterateApplicantsForExportは指定した職種区分でApplicantを絞り込む", async () => {
     prismaMock.applicant.findMany.mockResolvedValue([] as never);
 
-    await getAllApplicantsForExport("sogo");
+    await iterateApplicantsForExport("sogo").next();
 
     expect(prismaMock.applicant.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { OR: [{ position_type: "sogo" }, { position_type: null }] },
+        where: { AND: [{ OR: [{ position_type: "sogo" }, { position_type: null }] }] },
       })
     );
   });
 
   it("職種区分未指定(null)ならどの関数も絞り込み無し({})になる", async () => {
     prismaMock.applicant.findMany.mockResolvedValue([] as never);
-    await getAllApplicantsForExport();
+    await iterateApplicantsForExport().next();
     expect(prismaMock.applicant.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({ where: {} })
+      expect.objectContaining({ where: { AND: [{}] } })
     );
   });
 });
@@ -420,13 +420,83 @@ describe("FR103: 集計期間による絞り込み", () => {
     );
   });
 
-  it("getAllApplicantsForExportは集計期間を考慮しない(全件対象のエクスポートのため)", async () => {
+  it("iterateApplicantsForExportは集計期間を考慮しない(全件対象のエクスポートのため)", async () => {
     prismaMock.applicant.findMany.mockResolvedValue([] as never);
-    await getAllApplicantsForExport("gino");
+    await iterateApplicantsForExport("gino").next();
     expect(prismaMock.applicant.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { OR: [{ position_type: "gino" }, { position_type: null }] },
+        where: { AND: [{ OR: [{ position_type: "gino" }, { position_type: null }] }] },
       })
     );
+  });
+});
+
+describe("iterateApplicantsForExport の分割読み", () => {
+  // 新しい順（i が大きいほど古い）
+  const createdAt = (i: number) => new Date(Date.UTC(2026, 0, 1) - i * 1000);
+  const applicants = (from: number, count: number) =>
+    Array.from({ length: count }, (_, i) => ({ id: `a${from + i}`, created_at: createdAt(from + i) }));
+  /** 直前の塊の最後の行より古い行、の条件 */
+  const olderThan = (i: number) => ({
+    AND: [{}, { OR: [{ created_at: { lt: createdAt(i) } }, { created_at: createdAt(i), id: { lt: `a${i}` } }] }],
+  });
+
+  /** 返す塊を順にモックして、全部読み切る */
+  async function collect(batches: { id: string }[][], batchSize: number) {
+    for (const batch of batches) prismaMock.applicant.findMany.mockResolvedValueOnce(batch as never);
+    const yielded: string[][] = [];
+    for await (const batch of iterateApplicantsForExport(null, batchSize)) yielded.push(batch.map((a) => a.id));
+    return yielded;
+  }
+
+  const argsOf = (call: number) => prismaMock.applicant.findMany.mock.calls[call][0]!;
+
+  it("0件なら1回だけ読み、何も返さない", async () => {
+    expect(await collect([[]], 3)).toEqual([]);
+    expect(prismaMock.applicant.findMany).toHaveBeenCalledTimes(1);
+  });
+
+  it("batchSize 未満なら1回で終わる", async () => {
+    expect(await collect([applicants(0, 2)], 3)).toEqual([["a0", "a1"]]);
+    expect(prismaMock.applicant.findMany).toHaveBeenCalledTimes(1);
+  });
+
+  it("端数があれば、前の塊の最後の行より古い行を続けて読み、短い塊で終わる", async () => {
+    expect(await collect([applicants(0, 3), applicants(3, 3), applicants(6, 1)], 3)).toEqual([
+      ["a0", "a1", "a2"],
+      ["a3", "a4", "a5"],
+      ["a6"],
+    ]);
+    expect(prismaMock.applicant.findMany).toHaveBeenCalledTimes(3);
+    expect(argsOf(0)).toMatchObject({ take: 3, orderBy: [{ created_at: "desc" }, { id: "desc" }] });
+    expect(argsOf(0)).not.toHaveProperty("cursor");
+    expect(argsOf(0).where).toEqual({ AND: [{}] });
+    // cursor の行に頼らない（書き出し中にその行が消されても続きが欠けないように）
+    expect(argsOf(1)).not.toHaveProperty("cursor");
+    expect(argsOf(1)).toMatchObject({ take: 3, where: olderThan(2) });
+    expect(argsOf(2)).toMatchObject({ take: 3, where: olderThan(5) });
+  });
+
+  it("ちょうど batchSize の倍数なら、空の読み取りで終わり、空の塊は返さない", async () => {
+    expect(await collect([applicants(0, 3), applicants(3, 3), []], 3)).toEqual([
+      ["a0", "a1", "a2"],
+      ["a3", "a4", "a5"],
+    ]);
+    expect(prismaMock.applicant.findMany).toHaveBeenCalledTimes(3);
+  });
+
+  it("指定しなければ1,000件ずつ読む", async () => {
+    prismaMock.applicant.findMany.mockResolvedValue([] as never);
+    await iterateApplicantsForExport().next();
+    expect(argsOf(0)).toMatchObject({ take: 1000 });
+  });
+
+  it("途中の読み取りの失敗は、呼び出し側に例外で伝わる", async () => {
+    prismaMock.applicant.findMany
+      .mockResolvedValueOnce(applicants(0, 2) as never)
+      .mockRejectedValueOnce(new Error("db down"));
+    const batches = iterateApplicantsForExport(null, 2);
+    await batches.next();
+    await expect(batches.next()).rejects.toThrow("db down");
   });
 });
