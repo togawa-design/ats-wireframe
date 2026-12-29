@@ -37,7 +37,7 @@ test("カンバンは列ごとに50名までで、全件数と残りのリンク
     await expect(cards).toHaveCount(50);
     const total = numberIn(await column.innerText(), /全 ([\d,]+) 名/);
     expect(total).toBeGreaterThanOrEqual(105);
-    await expect(rest).toHaveText(`ほか ${total - 50} 名はリストで見る`);
+    await expect(rest).toContainText(`ほか ${total - 50} 名はリストで見る`);
 
     // ドラッグで移すと、移し元と移し先の件数が増減する
     const target = page.locator(`[data-stage-name="${prevStageName}"]`);
@@ -49,7 +49,7 @@ test("カンバンは列ごとに50名までで、全件数と残りのリンク
     await expect(column).toContainText(`全 ${total - 1} 名`);
     await expect(target).toContainText(`全 ${targetTotal + 1} 名`);
     await expect(cards).toHaveCount(49);
-    await expect(rest).toHaveText(`ほか ${total - 50} 名はリストで見る`);
+    await expect(rest).toContainText(`ほか ${total - 50} 名はリストで見る`);
     await expect
       .poll(async () => {
         await page.reload();
@@ -74,7 +74,7 @@ test("カンバンは列ごとに50名までで、全件数と残りのリンク
 
     // 選んだまま次のページへ送ると、選択は消える（見えない行を一括変更しない）
     await rows.first().getByRole("checkbox").check();
-    await expect(page.getByText("1件選択中")).toBeVisible();
+    await expect(page.getByText("このページで 1 名選択中")).toBeVisible();
 
     for (let n = 2; ; n++) {
       const next = nav.getByRole("link", { name: "次へ" });
@@ -86,7 +86,7 @@ test("カンバンは列ごとに50名までで、全件数と残りのリンク
       expect(new URL(page.url()).searchParams.get("view")).toBe("list");
       await expect(nav.getByRole("link", { name: "最初へ" })).toBeVisible();
       await expect(rows).toHaveCount(Math.min(50, total - 1 - (n - 1) * 50));
-      await expect(page.getByText("0件選択中")).toBeVisible();
+      await expect(page.getByText("このページで 0 名選択中")).toBeVisible();
       expect(new Set(await stagesOnPage())).toEqual(new Set([stageName]));
       seen.push(...(await namesOnPage()));
     }
@@ -129,7 +129,7 @@ test("アンケートの詳細は、選択式をDBで数え、自由記述は50�
   const { surveyId, otherId } = runSeed<{ surveyId: string; otherId: string }>({ mode: "seed", target: "survey", run });
   try {
     await page.goto(`/masters/surveys/${surveyId}`);
-    await expect(page.getByText("回答状況: 55/107件")).toBeVisible();
+    await expect(page.getByText("回答 55 名／送信 107 名")).toBeVisible();
     // 単一選択
     await expect(page.getByRole("listitem").filter({ hasText: /^東京:/ })).toHaveText("東京: 30件");
     await expect(page.getByRole("listitem").filter({ hasText: /^大阪:/ })).toHaveText("大阪: 25件");
@@ -150,7 +150,7 @@ test("アンケートの詳細は、選択式をDBで数え、自由記述は50�
     const texts = page.getByRole("listitem").filter({ hasText: /^・記述\d{4}$/ });
     const nav = pagerOf(page);
     await expect(texts).toHaveCount(50);
-    await expect(nav).toContainText("全 55 件（このページに 50 件）");
+    await expect(nav).toContainText("全 55 名（このページに 50 名）");
     await expect(nav.getByRole("link", { name: "最初へ" })).toHaveCount(0);
     const first = await texts.allInnerTexts();
     expect(first[0]).toBe("・記述0054");
@@ -158,7 +158,7 @@ test("アンケートの詳細は、選択式をDBで数え、自由記述は50�
     await nav.getByRole("link", { name: "次へ" }).click();
     await expect(page).toHaveURL(new RegExp(`/masters/surveys/${surveyId}\\?cursor=`));
     await expect(texts).toHaveCount(5);
-    await expect(nav).toContainText("全 55 件（このページに 5 件）");
+    await expect(nav).toContainText("全 55 名（このページに 5 名）");
     await expect(nav.getByRole("link", { name: "次へ" })).toHaveCount(0);
     expect(new Set([...first, ...(await texts.allInnerTexts())]).size).toBe(55);
     // 集計はページを送っても全体の数

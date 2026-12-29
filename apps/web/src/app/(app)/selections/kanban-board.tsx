@@ -66,9 +66,9 @@ function Column({ stage, cards, total }: { stage: Stage; cards: SelectionCard[];
         isOver ? "bg-secondary" : ""
       }`}
     >
-      <div className="flex items-center justify-between text-sm font-semibold">
-        {stage.name}
-        <span className="text-xs font-normal text-muted-foreground">全 {total.toLocaleString()} 名</span>
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="text-sm font-semibold">{stage.name}</h2>
+        <span className="shrink-0 text-xs text-muted-foreground">全 {total.toLocaleString()} 名</span>
       </div>
       <div className="flex flex-col gap-2">
         {cards.map((card) => (
@@ -78,9 +78,9 @@ function Column({ stage, cards, total }: { stage: Stage; cards: SelectionCard[];
       {hidden > 0 && (
         <Link
           href={`/selections?view=list&stage_id=${stage.id}`}
-          className="text-xs text-primary underline underline-offset-2"
+          className="inline-flex min-h-11 items-center text-xs text-primary underline underline-offset-2 sm:min-h-6"
         >
-          ほか {hidden.toLocaleString()} 名はリストで見る
+          <span className="sr-only">「{stage.name}」の</span>ほか {hidden.toLocaleString()} 名はリストで見る
         </Link>
       )}
     </div>
@@ -99,6 +99,7 @@ export function KanbanBoard({
 }) {
   const [cards, setCards] = useState(initialCards);
   const [totals, setTotals] = useState(stageTotals);
+  const [error, setError] = useState<string | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [, startTransition] = useTransition();
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
@@ -131,15 +132,25 @@ export function KanbanBoard({
       note = reason || undefined;
     }
 
-    setCards((prev) => prev.map((c) => (c.id === cardId ? { ...c, stageId: toStageId } : c)));
     const fromStageId = card.stageId;
-    setTotals((prev) => ({
-      ...prev,
-      [fromStageId]: Math.max((prev[fromStageId] ?? 1) - 1, 0),
-      [toStageId]: (prev[toStageId] ?? 0) + 1,
-    }));
-    startTransition(() => {
-      moveToStage(cardId, toStageId, note);
+    const move = (from: string, to: string) => {
+      setCards((prev) => prev.map((c) => (c.id === cardId ? { ...c, stageId: to } : c)));
+      setTotals((prev) => ({
+        ...prev,
+        [from]: Math.max((prev[from] ?? 1) - 1, 0),
+        [to]: (prev[to] ?? 0) + 1,
+      }));
+    };
+    setError(null);
+    move(fromStageId, toStageId);
+    startTransition(async () => {
+      try {
+        await moveToStage(cardId, toStageId, note);
+      } catch {
+        // 保存できなかったら、カードも件数も元に戻す
+        move(toStageId, fromStageId);
+        setError("ステージを移動できませんでした。画面を開き直してから、もう一度お試しください。");
+      }
     });
   }
 
@@ -147,6 +158,11 @@ export function KanbanBoard({
 
   return (
     <DndContext sensors={sensors} onDragStart={handleDragStart} onDragEnd={handleDragEnd}>
+      {error && (
+        <p role="alert" className="mb-2 text-sm text-destructive">
+          {error}
+        </p>
+      )}
       <div className="flex gap-3 overflow-x-auto pb-2">
         {stages.map((stage) => (
           <Column

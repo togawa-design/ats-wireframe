@@ -122,19 +122,23 @@ export default async function SelectionsPage({ searchParams }: PageProps<"/selec
           selections={listRows}
           canEdit={canEdit}
           emptyText={
-            total === 0
-              ? "選考中の応募者がいません"
-              : "このページに表示する応募者はありません。「最初へ」から開き直してください"
+            total > 0
+              ? "このページに表示する応募者はありません。「最初へ」から開き直してください"
+              : stageFilter
+                ? "このステージに応募者はいません"
+                : "選考中の応募者がいません"
           }
         />
-        <PageNav
-          total={total}
-          shown={listRows.length}
-          isFirstPage={!cursor}
-          firstHref={pageHref("/selections", baseParams, null)}
-          nextHref={nextCursor ? pageHref("/selections", baseParams, nextCursor) : null}
-          unit="名"
-        />
+        {total > 0 && (
+          <PageNav
+            total={total}
+            shown={listRows.length}
+            isFirstPage={!cursor}
+            firstHref={pageHref("/selections", baseParams, null)}
+            nextHref={nextCursor ? pageHref("/selections", baseParams, nextCursor) : null}
+            unit="名"
+          />
+        )}
       </div>
     );
   }
@@ -144,7 +148,9 @@ export default async function SelectionsPage({ searchParams }: PageProps<"/selec
       <div>
         <h1 className="text-lg font-bold text-foreground">選考管理</h1>
         <p className="text-sm text-muted-foreground">
-          応募者ごとの選考ステージと結果を管理します(FR011)。カンバンではカードをドラッグしてステージを変更できます。
+          {canEdit
+            ? "応募者ごとの選考ステージと結果を管理します。カンバンではカードをドラッグしてステージを変更できます。"
+            : "応募者ごとの選考ステージと結果を確かめられます。"}
         </p>
       </div>
 

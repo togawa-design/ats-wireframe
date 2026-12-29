@@ -13,12 +13,15 @@ import { PublishButton } from "./publish-button";
 import { UnpublishButton } from "./unpublish-button";
 import { SendForm } from "./send-form";
 import { RemindButton } from "./remind-button";
+import { isUuid } from "@/lib/uuid";
 import { PageNav } from "@/components/page-nav";
 import { cursorArgs, pageHref, parseCursor, splitPage } from "@/lib/pagination";
 import type { Prisma } from "@/generated/prisma/client";
 
 /** 未回答の人の名前は、この人数まで出す（残りは人数だけ） */
 const UNRESPONDED_NAMES = 50;
+/** 選択肢ごとの件数を同時に数える数 */
+const CHOICE_COUNT_CONCURRENCY = 4;
 
 type Answer = { questionId: string; value: unknown };
 
@@ -29,6 +32,7 @@ export default async function SurveyDetailPage({ params, searchParams }: PagePro
   const staff = await requireStaff();
   const canEdit = canSendLine(staff);
 
+  if (!isUuid(id)) notFound();
   const survey = await prisma.survey.findUnique({ where: { id } });
   if (!survey) notFound();
   const questions = survey.questions as unknown as SurveyQuestion[];
@@ -43,18 +47,27 @@ export default async function SurveyDetailPage({ params, searchParams }: PagePro
   // 選択式の集計は、選択肢ごとに DB で数える（回答を全件読まない）。
   // 回答は [{questionId, value}] の配列なので、jsonb の包含（@>）で「その質問にその選択肢を選んだ」を表す
   const choiceQuestions = questions.filter((q) => q.type !== "text");
-  const choiceCountsPromise = Promise.all(
-    choiceQuestions.flatMap((q) =>
-      (q.options ?? []).map(async (option) => {
-        // 単一選択は値そのもの、複数選択は値の配列に入っているか
-        const value = q.type === "multi_choice" ? [option] : option;
-        const count = await prisma.surveyResponse.count({
-          where: { ...responseWhere, answers: { array_contains: [{ questionId: q.id, value }] } },
-        });
-        return [`${q.id}\u0000${option}`, count] as const;
-      })
-    )
-  );
+  // 選択肢が多くても DB の接続を使い切らないよう、同時に数えるのは CHOICE_COUNT_CONCURRENCY 個まで
+  const choiceTargets = choiceQuestions.flatMap((q) => (q.options ?? []).map((option) => ({ q, option })));
+  const choiceCountsPromise = (async () => {
+    const results: (readonly [string, number])[] = [];
+    for (let i = 0; i < choiceTargets.length; i += CHOICE_COUNT_CONCURRENCY) {
+      const chunk = choiceTargets.slice(i, i + CHOICE_COUNT_CONCURRENCY);
+      results.push(
+        ...(await Promise.all(
+          chunk.map(async ({ q, option }) => {
+            // 単一選択は値そのもの、複数選択は値の配列に入っているか
+            const value = q.type === "multi_choice" ? [option] : option;
+            const count = await prisma.surveyResponse.count({
+              where: { ...responseWhere, answers: { array_contains: [{ questionId: q.id, value }] } },
+            });
+            return [`${q.id}\u0000${option}`, count] as const;
+          })
+        ))
+      );
+    }
+    return results;
+  })();
   // 自由記述は、新しい回答から 50 件ずつ
   const requestedCursor = parseCursor(query);
   const cursor =
@@ -153,22 +166,15 @@ export default async function SurveyDetailPage({ params, searchParams }: PagePro
       <Card className="border-border">
         <CardHeader>
           <CardTitle className="text-sm">
-            回答状況: {responseCount.toLocaleString()}/{recipientCount.toLocaleString()}件
+            回答 {responseCount.toLocaleString()} 名／送信 {recipientCount.toLocaleString()} 名
           </CardTitle>
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
-          {questions.map((q) => (
-            <div key={q.id}>
-              <p className="text-xs font-bold text-foreground">{q.label}</p>
-              {q.type === "text" ? (
-                <ul className="mt-1 flex flex-col gap-1 text-sm text-muted-foreground">
-                  {responseCount === 0 && <li>まだ回答がありません</li>}
-                  {textResponses.map((r) => {
-                    const answer = answerOf(r.answers, q.id);
-                    return answer ? <li key={r.id}>・{String(answer.value)}</li> : null;
-                  })}
-                </ul>
-              ) : (
+          {questions
+            .filter((q) => q.type !== "text")
+            .map((q) => (
+              <div key={q.id}>
+                <p className="text-xs font-bold text-foreground">{q.label}</p>
                 <ul className="mt-1 flex flex-col gap-1 text-sm text-muted-foreground">
                   {(q.options ?? []).map((option) => (
                     <li key={option}>
@@ -176,20 +182,54 @@ export default async function SurveyDetailPage({ params, searchParams }: PagePro
                     </li>
                   ))}
                 </ul>
-              )}
-            </div>
-          ))}
+              </div>
+            ))}
 
-          {hasTextQuestion && responseCount > 0 && (
-            <div className="-mx-4 border-t border-border">
-              <PageNav
-                total={responseCount}
-                shown={textResponses.length}
-                isFirstPage={!cursor}
-                firstHref={pageHref(`/masters/surveys/${id}`, pageParams, null)}
-                nextHref={nextCursor ? pageHref(`/masters/surveys/${id}`, pageParams, nextCursor) : null}
-              />
-            </div>
+          {hasTextQuestion && (
+            <section aria-labelledby="text-answers" className="flex flex-col gap-4 border-t border-border pt-3">
+              <h2 id="text-answers" className="text-sm font-bold text-foreground">
+                自由記述の回答（新しい回答から 50 名分ずつ）
+              </h2>
+              {questions
+                .filter((q) => q.type === "text")
+                .map((q) => {
+                  const texts = textResponses.flatMap((r) => {
+                    const value = answerOf(r.answers, q.id)?.value;
+                    // 文字列だけを出す（形の違う値で画面が壊れないように）
+                    return typeof value === "string" && value !== "" ? [{ id: r.id, value }] : [];
+                  });
+                  return (
+                    <div key={q.id}>
+                      <p className="text-xs font-bold text-foreground">{q.label}</p>
+                      <ul className="mt-1 flex flex-col gap-1 text-sm text-muted-foreground">
+                        {responseCount === 0 ? (
+                          <li>まだ回答がありません</li>
+                        ) : texts.length === 0 ? (
+                          <li>このページに記述はありません</li>
+                        ) : (
+                          texts.map((t) => (
+                            <li key={t.id} className="break-words whitespace-pre-wrap">
+                              ・{t.value}
+                            </li>
+                          ))
+                        )}
+                      </ul>
+                    </div>
+                  );
+                })}
+              {responseCount > 0 && (
+                <div className="-mx-4 border-t border-border">
+                  <PageNav
+                    total={responseCount}
+                    shown={textResponses.length}
+                    isFirstPage={!cursor}
+                    firstHref={pageHref(`/masters/surveys/${id}`, pageParams, null)}
+                    nextHref={nextCursor ? pageHref(`/masters/surveys/${id}`, pageParams, nextCursor) : null}
+                    unit="名"
+                  />
+                </div>
+              )}
+            </section>
           )}
 
           {canEdit && unrespondedCount > 0 && (

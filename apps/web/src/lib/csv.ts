@@ -1,5 +1,7 @@
 function escapeCsvValue(value: unknown): string {
-  const str = value === null || value === undefined ? "" : String(value);
+  let str = value === null || value === undefined ? "" : String(value);
+  // 表計算ソフトで式として解釈される先頭の文字は、' を付けて文字として扱わせる
+  if (/^[=+\-@\t\r]/.test(str)) str = `'${str}`;
   if (/[",\r\n]/.test(str)) {
     return `"${str.replace(/"/g, '""')}"`;
   }

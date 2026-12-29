@@ -359,7 +359,7 @@ describe("FR095: 職種区分によるアクセス制限", () => {
 
     expect(prismaMock.applicant.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { OR: [{ position_type: "sogo" }, { position_type: null }] },
+        where: { AND: [{ OR: [{ position_type: "sogo" }, { position_type: null }] }] },
       })
     );
   });
@@ -368,7 +368,7 @@ describe("FR095: 職種区分によるアクセス制限", () => {
     prismaMock.applicant.findMany.mockResolvedValue([] as never);
     await iterateApplicantsForExport().next();
     expect(prismaMock.applicant.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({ where: {} })
+      expect.objectContaining({ where: { AND: [{}] } })
     );
   });
 });
@@ -425,15 +425,21 @@ describe("FR103: 集計期間による絞り込み", () => {
     await iterateApplicantsForExport("gino").next();
     expect(prismaMock.applicant.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { OR: [{ position_type: "gino" }, { position_type: null }] },
+        where: { AND: [{ OR: [{ position_type: "gino" }, { position_type: null }] }] },
       })
     );
   });
 });
 
 describe("iterateApplicantsForExport の分割読み", () => {
+  // 新しい順（i が大きいほど古い）
+  const createdAt = (i: number) => new Date(Date.UTC(2026, 0, 1) - i * 1000);
   const applicants = (from: number, count: number) =>
-    Array.from({ length: count }, (_, i) => ({ id: `a${from + i}` }));
+    Array.from({ length: count }, (_, i) => ({ id: `a${from + i}`, created_at: createdAt(from + i) }));
+  /** 直前の塊の最後の行より古い行、の条件 */
+  const olderThan = (i: number) => ({
+    AND: [{}, { OR: [{ created_at: { lt: createdAt(i) } }, { created_at: createdAt(i), id: { lt: `a${i}` } }] }],
+  });
 
   /** 返す塊を順にモックして、全部読み切る */
   async function collect(batches: { id: string }[][], batchSize: number) {
@@ -455,7 +461,7 @@ describe("iterateApplicantsForExport の分割読み", () => {
     expect(prismaMock.applicant.findMany).toHaveBeenCalledTimes(1);
   });
 
-  it("端数があれば、前の塊の最後の行を cursor にして続きを読み、短い塊で終わる", async () => {
+  it("端数があれば、前の塊の最後の行より古い行を続けて読み、短い塊で終わる", async () => {
     expect(await collect([applicants(0, 3), applicants(3, 3), applicants(6, 1)], 3)).toEqual([
       ["a0", "a1", "a2"],
       ["a3", "a4", "a5"],
@@ -464,9 +470,11 @@ describe("iterateApplicantsForExport の分割読み", () => {
     expect(prismaMock.applicant.findMany).toHaveBeenCalledTimes(3);
     expect(argsOf(0)).toMatchObject({ take: 3, orderBy: [{ created_at: "desc" }, { id: "desc" }] });
     expect(argsOf(0)).not.toHaveProperty("cursor");
-    expect(argsOf(0)).not.toHaveProperty("skip");
-    expect(argsOf(1)).toMatchObject({ take: 3, cursor: { id: "a2" }, skip: 1 });
-    expect(argsOf(2)).toMatchObject({ take: 3, cursor: { id: "a5" }, skip: 1 });
+    expect(argsOf(0).where).toEqual({ AND: [{}] });
+    // cursor の行に頼らない（書き出し中にその行が消されても続きが欠けないように）
+    expect(argsOf(1)).not.toHaveProperty("cursor");
+    expect(argsOf(1)).toMatchObject({ take: 3, where: olderThan(2) });
+    expect(argsOf(2)).toMatchObject({ take: 3, where: olderThan(5) });
   });
 
   it("ちょうど batchSize の倍数なら、空の読み取りで終わり、空の塊は返さない", async () => {

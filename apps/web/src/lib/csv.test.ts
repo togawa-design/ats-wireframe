@@ -64,3 +64,14 @@ describe("分けて書き出すための行の組み立て", () => {
     expect(chunked).toBe(toCsv(rows, headers));
   });
 });
+
+describe("toCsv の式として解釈される値", () => {
+  it.each(["=1+1", "+1", "-1", "@SUM(A1)", "\tx", "\rx"])("%j は先頭に ' を付けて文字として扱う", (value) => {
+    const csv = toCsv([{ v: value }], [{ key: "v", label: "値" }]);
+    expect(csv.split("\r\n")[1].replace(/^"|"$/g, "").startsWith("'")).toBe(true);
+  });
+
+  it("ふつうの値は変えない", () => {
+    expect(toCsv([{ v: "山田 a-b" }], [{ key: "v", label: "値" }]).split("\r\n")[1]).toBe("山田 a-b");
+  });
+});

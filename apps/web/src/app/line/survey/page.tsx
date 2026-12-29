@@ -140,6 +140,8 @@ function SurveyContent() {
               onChange={(e) => setValues((prev) => ({ ...prev, [question.id]: e.target.value }))}
               className="w-full rounded-md border border-input px-3 py-2 text-sm"
               rows={3}
+              // サーバーの上限（TEXT_ANSWER_MAX）と同じ
+              maxLength={2000}
             />
           )}
           {question.type === "single_choice" &&

@@ -205,20 +205,35 @@ export async function countOfferAndAcceptanceSelections(filters: AnalyticsFilter
 /**
  * FR053: 全データエクスポート用の応募者を、batchSize 件ずつ新しい順に返す
  * (FR103の集計期間は適用しない。全件が対象のエクスポートのため)。
- * 全件を一度にメモリへ読まないよう、カーソルで分けて読む。
+ * 全件を一度にメモリへ読まないよう、直前の塊の最後の行より古い行を続けて読む。
+ * 続きは行の値（登録日時と id）で指定する。cursor の行が書き出し中に消されても、続きが欠けないように。
  */
 export async function* iterateApplicantsForExport(positionType: PositionType | null = null, batchSize = 1000) {
-  let cursor: string | undefined;
+  let last: { created_at: Date; id: string } | undefined;
   for (;;) {
     const batch = await prisma.applicant.findMany({
-      where: applicantWhere({ positionType }),
+      where: {
+        AND: [
+          applicantWhere({ positionType }),
+          ...(last
+            ? [
+                {
+                  OR: [
+                    { created_at: { lt: last.created_at } },
+                    { created_at: last.created_at, id: { lt: last.id } },
+                  ],
+                },
+              ]
+            : []),
+        ],
+      },
       include: { school: true, selection: { include: { current_stage: true } } },
       orderBy: [{ created_at: "desc" }, { id: "desc" }],
       take: batchSize,
-      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
     });
     if (batch.length > 0) yield batch;
     if (batch.length < batchSize) return;
-    cursor = batch[batch.length - 1].id;
+    const tail = batch[batch.length - 1];
+    last = { created_at: tail.created_at, id: tail.id };
   }
 }

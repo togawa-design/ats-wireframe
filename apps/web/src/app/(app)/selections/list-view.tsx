@@ -78,7 +78,7 @@ export function SelectionsListView({
         <Card className="border-border">
           <CardContent className="flex flex-wrap items-center gap-3 py-4">
             <span className="text-sm text-muted-foreground">
-              {selectedIds.size}件選択中(FR097)
+              このページで {selectedIds.size} 名選択中
             </span>
             <select
               aria-label="一括変更後の結果"
@@ -114,7 +114,7 @@ export function SelectionsListView({
                   <TableHead className="w-10">
                     <input
                       type="checkbox"
-                      aria-label="すべて選択"
+                      aria-label="このページの応募者をすべて選択"
                       checked={selections.length > 0 && selectedIds.size === selections.length}
                       onChange={toggleAll}
                     />

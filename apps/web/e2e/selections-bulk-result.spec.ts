@@ -30,7 +30,7 @@ test("選考結果を複数の応募者へ一括登録できる(FR097)", async (
 
   await rowA.getByRole("checkbox").check();
   await rowB.getByRole("checkbox").check();
-  await expect(page.getByText("2件選択中(FR097)")).toBeVisible();
+  await expect(page.getByText("このページで 2 名選択中")).toBeVisible();
 
   await page.getByLabel("一括変更後の結果").selectOption("failed");
   await page.getByRole("button", { name: "選択した応募者に一括適用" }).click();
