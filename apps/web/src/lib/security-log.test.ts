@@ -111,6 +111,31 @@ describe("applicant.deleted", () => {
   });
 });
 
+describe("outsideBusinessHours", () => {
+  it.each([true, false])("%s はそのまま JSON に出る（false も省かない）", async (value) => {
+    await mockHeaders([]);
+    const log = captureLog();
+
+    await logSecurityEvent({
+      event: "applicant.deleted",
+      result: "success",
+      message: "m",
+      outsideBusinessHours: value,
+    });
+
+    expect(log.lastLine()).toMatchObject({ event: "applicant.deleted", outsideBusinessHours: value });
+  });
+
+  it("指定しないログには項目を出さない", async () => {
+    await mockHeaders([]);
+    const log = captureLog();
+
+    await logSecurityEvent({ event: "auth.login", result: "success", message: "m" });
+
+    expect(log.lastLine()).not.toHaveProperty("outsideBusinessHours");
+  });
+});
+
 describe("logAuthFailed / logPermissionDenied", () => {
   it("auth.failed に理由を付けて出す", async () => {
     await mockHeaders([]);

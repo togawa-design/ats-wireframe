@@ -69,6 +69,7 @@ const SECTIONS: NavSection[] = [
     items: [
       { href: "/users", icon: "👤", label: "ユーザー管理", roles: ["admin"] },
       { href: "/masters/audit-logs", icon: "📜", label: "監査ログ", roles: ["admin"] },
+      { href: "/masters/business-hours", icon: "🕘", label: "業務時間", roles: ["admin"] },
     ],
   },
 ];

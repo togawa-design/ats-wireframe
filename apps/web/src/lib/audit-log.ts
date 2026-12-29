@@ -2,6 +2,7 @@ import "server-only";
 import { headers } from "next/headers";
 import { prisma } from "@/lib/prisma";
 import type { AuditAction, Prisma } from "@/generated/prisma/client";
+import { isOutsideBusinessHoursNow } from "@/lib/business-hours";
 import { logSecurityEvent, type SecurityEvent } from "@/lib/security-log";
 
 /** 監査ログの action を、監視ルール §3.2 の構造化ログの event 名に対応づける。 */
@@ -16,6 +17,15 @@ const EVENT_BY_ACTION: Record<AuditAction, SecurityEvent> = {
   line_send: "line.sent",
   edit_applicant: "applicant.edited",
   delete_applicant: "applicant.deleted",
+  business_hours_change: "settings.business_hours_changed",
+};
+
+/** 業務時間外かどうかを構造化ログに付ける操作（security.html の異常検知: export・delete_applicant） */
+const OUTSIDE_HOURS_ACTIONS: ReadonlySet<AuditAction> = new Set(["export", "delete_applicant"]);
+
+/** 構造化ログの severity。省略したものは INFO */
+const SEVERITY_BY_ACTION: Partial<Record<AuditAction, "NOTICE">> = {
+  business_hours_change: "NOTICE",
 };
 
 type AuditLogParams = {
@@ -45,6 +55,8 @@ export async function auditLogData(params: AuditLogParams): Promise<Prisma.Audit
 /** AuditLog に書いたのと同じ事象を、構造化ログにも出す（before/after の値は出さない）。 */
 export async function logAuditEvent(params: AuditLogParams): Promise<void> {
   await logSecurityEvent({
+    severity: SEVERITY_BY_ACTION[params.action],
+    outsideBusinessHours: OUTSIDE_HOURS_ACTIONS.has(params.action) ? await isOutsideBusinessHoursNow() : undefined,
     event: EVENT_BY_ACTION[params.action],
     result: "success",
     message: `監査ログ: ${params.action}`,

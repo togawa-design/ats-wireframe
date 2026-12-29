@@ -45,8 +45,22 @@ enum AuditAction {
   edit_applicant
   document_export
   delete_applicant
+  business_hours_change
 
   @@map("audit_action")
+}
+
+/// 業務時間の設定（1 行だけ。id は常に 1）。監視で使う（security.html の異常検知。
+/// 2026-12-29 小川さん決定: 管理者の画面で変える）。時刻は日本時間。行が無いときは平日 9〜19 時とみなす。
+model BusinessHours {
+  id           Int      @id @default(1) @db.SmallInt
+  // 業務日の曜日（0=日 1=月 … 6=土）
+  weekdays     Int[]    @db.SmallInt
+  // 0 時からの分（例: 9 時 = 540）。start_minute 以上 end_minute 未満を業務時間とする
+  start_minute Int      @db.SmallInt
+  end_minute   Int      @db.SmallInt
+  updated_by   String?  @db.Uuid
+  updated_at   DateTime @updatedAt
 }
 
 /// 担当者テーブル。他の全テーブルの created_by / assigned_to / changed_by が参照する。

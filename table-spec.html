@@ -478,7 +478,7 @@
               <tr><td style="font-weight:600;"><code>selection_result</code></td><td>pending / passed / failed / withdrawn / offer_declined</td></tr>
               <tr><td style="font-weight:600;"><code>slot_type</code></td><td>interview / briefing / other</td></tr>
               <tr><td style="font-weight:600;"><code>media_sync_type</code></td><td>api / csv</td></tr>
-              <tr><td style="font-weight:600;"><code>audit_action</code></td><td>login / logout / export / status_change / offer / acceptance / line_send / edit_applicant / document_export / delete_applicant（2026-12-29 追加）</td></tr>
+              <tr><td style="font-weight:600;"><code>audit_action</code></td><td>login / logout / export / status_change / offer / acceptance / line_send / edit_applicant / document_export / delete_applicant / business_hours_change（2026-12-29 追加）</td></tr>
               <tr><td style="font-weight:600;"><code>position_type</code></td><td>sogo（総合職） / gino（技能職）</td></tr>
               <tr><td style="font-weight:600;"><code>staff_position_access</code></td><td>sogo / gino / both（両職種担当）</td></tr>
               <tr><td style="font-weight:600;"><code>evaluation_item_type</code> <span class="badge badge-new">NEW</span></td><td>score5（5段階） / score10（10段階） / text（自由記述） / checkbox（チェック）</td></tr>
@@ -567,6 +567,32 @@
           <tr><td><code>session_staff_idx</code></td><td>staff_id, logged_out_at</td><td>BTREE</td><td>アクティブセッション一覧取得</td></tr>
         </tbody>
       </table>
+    </div>
+
+    <!-- BusinessHours -->
+    <div class="section group-a">
+      <div class="tbl-header">
+        <div class="tbl-icon">🕘</div>
+        <div>
+          <div class="tbl-name">BusinessHours <span class="badge badge-new">NEW</span></div>
+          <div class="tbl-jp">業務時間の設定（1 行だけ。2026-12-29 追加）</div>
+        </div>
+        <div class="tbl-count">6 columns</div>
+      </div>
+      <table>
+        <thead>
+          <tr><th class="col-col">カラム名</th><th class="col-type">型</th><th class="col-null">NULL</th><th class="col-default">デフォルト</th><th>制約・説明</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>id</code></td><td>SMALLINT</td><td>NO</td><td>1</td><td><span class="badge badge-pk">PK</span> 常に 1</td></tr>
+          <tr><td><code>weekdays</code></td><td>SMALLINT[]</td><td>—</td><td>—</td><td>業務日の曜日（0=日 1=月 … 6=土）</td></tr>
+          <tr><td><code>start_minute</code></td><td>SMALLINT</td><td>NO</td><td>—</td><td>開始（0 時からの分。日本時間）。7:00 以上</td></tr>
+          <tr><td><code>end_minute</code></td><td>SMALLINT</td><td>NO</td><td>—</td><td>終了（0 時からの分。この時刻は含まない）。22:00 以下で、開始より後</td></tr>
+          <tr><td><code>updated_by</code></td><td>UUID</td><td>YES</td><td>NULL</td><td>最後に変更した担当者（Staff.id）。変更の履歴は AuditLog（business_hours_change）</td></tr>
+          <tr><td><code>updated_at</code></td><td>TIMESTAMP</td><td>NO</td><td>—</td><td>更新日時</td></tr>
+        </tbody>
+      </table>
+      <div class="info-box" style="margin-top:12px;">管理者が画面で変える。行が無いときは平日 9〜19 時とみなす。業務時間外の <code>export</code>・<code>delete_applicant</code> の検知に使う（security.html の異常検知）。</div>
     </div>
 
     <!-- AuditLog -->

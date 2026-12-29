@@ -34,7 +34,9 @@ export type SecurityEvent =
   | "selection.accepted"
   | "line.sent"
   | "applicant.edited"
-  | "applicant.deleted";
+  | "applicant.deleted"
+  // 設定の変更
+  | "settings.business_hours_changed";
 
 export type SecurityLogEntry = {
   event: SecurityEvent;
@@ -52,6 +54,8 @@ export type SecurityLogEntry = {
   /** 操作の対象（例: Staff, /users）。個人を特定できる値は入れない */
   targetType?: string;
   targetId?: string;
+  /** 業務時間外の操作か（監視で使う） */
+  outsideBusinessHours?: boolean;
 };
 
 /** 利用者の ID を、照合はできるが元に戻せない値にする（ルール §3.2 の「uid（ハッシュ可）」）。 */
@@ -87,6 +91,7 @@ export async function logSecurityEvent(entry: SecurityLogEntry): Promise<void> {
       permission: entry.permission,
       targetType: entry.targetType,
       targetId: entry.targetId,
+      outsideBusinessHours: entry.outsideBusinessHours,
       requestId,
       ip,
     };

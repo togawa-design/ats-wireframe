@@ -83,6 +83,7 @@ export async function deleteApplicant(id: string) {
     prisma.applicant.delete({ where: { id } }),
     prisma.auditLog.create({ data: await auditLogData(audit) }),
   ]);
+  // 構造化ログには、業務時間外かどうかも付く（logAuditEvent の中で判定。失敗しても例外にならない）
   await logAuditEvent(audit);
 
   // ファイルは DB の削除の後に消す。先に消すと、DB の削除が失敗したときに書類だけが失われる。

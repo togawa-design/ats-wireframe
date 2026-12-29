@@ -584,8 +584,8 @@
             <td>6回目以降のエクスポートをブロック。adminへメール通知。</td>
           </tr>
           <tr>
-            <td>業務時間外（22時〜7時）の <code>export</code> or <code>delete_applicant</code></td>
-            <td>実行は許可するがadminに即時メール通知（翌営業日確認）。</td>
+            <td>業務時間外の <code>export</code> or <code>delete_applicant</code>（業務時間は管理者が画面で設定する。日本時間で、設定できるのは 7:00〜22:00 の範囲。22時〜7時は常に業務時間外。2026-12-29 変更）</td>
+            <td>実行は許可するが、すぐに通知する（全社の監視で受ける。翌営業日確認）。業務時間の変更も監査ログ <code>business_hours_change</code> に残す。</td>
           </tr>
           <tr>
             <td>退職処理済みスタッフのログイン試行</td>
