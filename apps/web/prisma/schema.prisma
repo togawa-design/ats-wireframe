@@ -44,6 +44,7 @@ enum AuditAction {
   line_send
   edit_applicant
   document_export
+  delete_applicant
 
   @@map("audit_action")
 }
@@ -403,7 +404,8 @@ model LineRegistrationToken {
   used_at      DateTime?
   created_at   DateTime  @default(now())
 
-  applicant Applicant @relation(fields: [applicant_id], references: [id])
+  // 応募者を削除したら、発行したリンクも消す（残っていると応募者を削除できない）
+  applicant Applicant @relation(fields: [applicant_id], references: [id], onDelete: Cascade)
 }
 
 // ===== STEP 3: 選考管理 =====

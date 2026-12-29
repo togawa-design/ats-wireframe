@@ -478,7 +478,7 @@
               <tr><td style="font-weight:600;"><code>selection_result</code></td><td>pending / passed / failed / withdrawn / offer_declined</td></tr>
               <tr><td style="font-weight:600;"><code>slot_type</code></td><td>interview / briefing / other</td></tr>
               <tr><td style="font-weight:600;"><code>media_sync_type</code></td><td>api / csv</td></tr>
-              <tr><td style="font-weight:600;"><code>audit_action</code></td><td>login / logout / export / status_change / offer / acceptance / line_send / edit_applicant / document_export</td></tr>
+              <tr><td style="font-weight:600;"><code>audit_action</code></td><td>login / logout / export / status_change / offer / acceptance / line_send / edit_applicant / document_export / delete_applicant（2026-12-29 追加）</td></tr>
               <tr><td style="font-weight:600;"><code>position_type</code></td><td>sogo（総合職） / gino（技能職）</td></tr>
               <tr><td style="font-weight:600;"><code>staff_position_access</code></td><td>sogo / gino / both（両職種担当）</td></tr>
               <tr><td style="font-weight:600;"><code>evaluation_item_type</code> <span class="badge badge-new">NEW</span></td><td>score5（5段階） / score10（10段階） / text（自由記述） / checkbox（チェック）</td></tr>
@@ -829,7 +829,7 @@
           <thead><tr><th class="col-col">カラム名</th><th class="col-type">型</th><th class="col-null">NULL</th><th>制約・説明</th></tr></thead>
           <tbody>
             <tr><td><code>token</code></td><td>VARCHAR(64)</td><td>NO</td><td><span class="badge badge-pk">PK</span> URLセーフなランダム文字列</td></tr>
-            <tr><td><code>applicant_id</code></td><td>UUID</td><td>NO</td><td><span class="badge badge-fk">FK</span> → <span class="fk-ref">Applicant.id</span></td></tr>
+            <tr><td><code>applicant_id</code></td><td>UUID</td><td>NO</td><td><span class="badge badge-fk">FK</span> → <span class="fk-ref">Applicant.id</span> ON DELETE CASCADE（応募者を削除したらトークンも消す。2026-12-28 変更）</td></tr>
             <tr><td><code>expires_at</code></td><td>TIMESTAMP</td><td>NO</td><td>発行から24時間後</td></tr>
             <tr><td><code>used_at</code></td><td>TIMESTAMP</td><td>YES</td><td>NULL。LINEアカウント連携完了時に設定。リンクを発行し直したとき・同じ応募者の別のトークンで連携したときにも設定する（未使用のリンクを失効させる。2026-12-26 変更）</td></tr>
             <tr><td><code>created_at</code></td><td>TIMESTAMP</td><td>NO</td><td><span class="badge badge-new">NEW</span> DEFAULT CURRENT_TIMESTAMP。トークン発行日時</td></tr>

@@ -63,6 +63,26 @@ export async function uploadApplicantFile(
   return uploadPrivate(path, buffer, file.type || "application/octet-stream");
 }
 
+/**
+ * 応募者ごとの場所（書類・写真と、応募者から届いた LINE の画像）にあるファイルをすべて消す。
+ * 応募者を削除したときに使う。送った LINE の画像（line-outbound/）は一斉送信で複数の応募者に
+ * 共有されるため、ここでは消さない。
+ */
+export async function deleteApplicantFiles(applicantId: string): Promise<void> {
+  const bucket = getBucket();
+  // 片方が失敗しても、もう片方の削除は最後まで待つ（消し残しを減らす）。失敗があれば最後に投げる
+  const results = await Promise.allSettled(
+    applicantFilePrefixes(applicantId).map((prefix) => bucket.deleteFiles({ prefix, force: true }))
+  );
+  const failed = results.find((r): r is PromiseRejectedResult => r.status === "rejected");
+  if (failed) throw failed.reason;
+}
+
+/** 応募者ごとのファイルの置き場所。id の後ろに / を付け、ほかの応募者の場所に当たらないようにする。 */
+export function applicantFilePrefixes(applicantId: string): string[] {
+  return [`applicants/${applicantId}/`, `line-messages/${applicantId}/`];
+}
+
 /** 応募者から届いた LINE の画像を非公開で保存し、オブジェクトのパスを返す(FR032)。 */
 export async function uploadInboundLineImage(
   applicantId: string,

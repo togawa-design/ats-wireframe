@@ -33,7 +33,8 @@ export type SecurityEvent =
   | "selection.offered"
   | "selection.accepted"
   | "line.sent"
-  | "applicant.edited";
+  | "applicant.edited"
+  | "applicant.deleted";
 
 export type SecurityLogEntry = {
   event: SecurityEvent;

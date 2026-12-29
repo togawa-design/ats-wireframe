@@ -86,7 +86,7 @@ async function main() {
     applicants[key] = { id: applicant.id, selectionId: applicant.selection!.id, name: `更新権限 ${firstName}` };
   }
 
-  // 削除の確認用（登録リンクを発行した応募者は、今の実装では削除できないため、分ける）
+  // 削除の確認用（登録リンクを発行した応募者。発行済みでも削除できることも確かめる）
   const removable = await prisma.applicant.create({
     data: {
       last_name: "更新権限",
@@ -94,8 +94,22 @@ async function main() {
       email: `e2e-update-removable-${input.run}@example.com`,
       position_type: "sogo",
       selection: { create: { flow_id: flow.id, current_stage_id: flow.stages[0].id } },
+      line_tokens: {
+        create: { token: `e2e-update-removable-${input.run}`, expires_at: new Date(Date.now() + 60 * 60 * 1000) },
+      },
     },
     include: { selection: true },
+  });
+
+  // 件数の確認用のアンケート（総合職の応募者にだけ送信・回答済み。技能職のスタッフには 0 件になる）
+  await prisma.survey.create({
+    data: {
+      title: `総合職のみアンケート${input.run}`,
+      status: "published",
+      questions: [{ id: "q1", type: "text", label: "感想" }],
+      recipients: { create: [{ applicant_id: applicants.sogo.id }] },
+      responses: { create: [{ applicant_id: applicants.sogo.id, answers: [] }] },
+    },
   });
 
   // 回答の表示の確認用のアンケート（両方の応募者に送信済み・回答済み）

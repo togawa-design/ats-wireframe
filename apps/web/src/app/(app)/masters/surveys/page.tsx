@@ -10,6 +10,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { accessibleApplicantWhere } from "@/lib/applicant-access";
 import { requireStaff } from "@/lib/auth";
 import { canSendLine } from "@/lib/permissions";
 import { CreateSurveyForm } from "./create-form";
@@ -18,8 +19,17 @@ export default async function SurveysPage() {
   const staff = await requireStaff();
   const canEdit = canSendLine(staff);
 
+  // 送信数・回答数は、詳細の画面と同じく、見てよい応募者の分だけを数える（FR095）
+  const visibleApplicant = { applicant: accessibleApplicantWhere(staff) };
   const surveys = await prisma.survey.findMany({
-    include: { _count: { select: { recipients: true, responses: true } } },
+    include: {
+      _count: {
+        select: {
+          recipients: { where: visibleApplicant },
+          responses: { where: visibleApplicant },
+        },
+      },
+    },
     orderBy: { created_at: "desc" },
   });
 

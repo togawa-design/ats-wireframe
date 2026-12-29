@@ -12,7 +12,8 @@ const fileMock = vi.fn(() => ({
   download: downloadMock,
   getMetadata: getMetadataMock,
 }));
-const bucketMock = vi.fn(() => ({ name: "test-bucket", file: fileMock }));
+const deleteFilesMock = vi.fn().mockResolvedValue(undefined);
+const bucketMock = vi.fn(() => ({ name: "test-bucket", file: fileMock, deleteFiles: deleteFilesMock }));
 
 vi.mock("firebase-admin/storage", () => ({
   getStorage: vi.fn(() => ({ bucket: bucketMock })),
@@ -20,6 +21,8 @@ vi.mock("firebase-admin/storage", () => ({
 vi.mock("./admin", () => ({ adminApp: {} }));
 
 import {
+  applicantFilePrefixes,
+  deleteApplicantFiles,
   isUnder,
   objectPathFrom,
   OUTBOUND_LINE_IMAGE_NAME,
@@ -168,5 +171,55 @@ describe("保存先の境目", () => {
   it("Content-Type の記録が無いファイルは octet-stream にする", async () => {
     getMetadataMock.mockResolvedValueOnce([{}]);
     expect((await readStoredFile("applicants/a/x"))?.contentType).toBe("application/octet-stream");
+  });
+});
+
+describe("applicantFilePrefixes", () => {
+  const prefixes = applicantFilePrefixes("abc");
+  const hit = (path: string) => prefixes.some((prefix) => path.startsWith(prefix));
+
+  it("書類・写真と、届いた LINE の画像の場所だけ", () => {
+    expect(prefixes).toEqual(["applicants/abc/", "line-messages/abc/"]);
+  });
+
+  it.each(["applicants/abc/resume-1.pdf", "applicants/abc/photo-1.jpg", "line-messages/abc/in-1.png"])(
+    "本人のファイル %s は消す",
+    (path) => expect(hit(path)).toBe(true)
+  );
+
+  it.each([
+    "applicants/abcd/resume-1.pdf",
+    "applicants/ab/resume-1.pdf",
+    "line-messages/abcd/in-1.png",
+    "line-outbound/abc.jpg",
+    "rich-menus/abc/1.png",
+  ])("ほかの場所 %s は消さない", (path) => expect(hit(path)).toBe(false));
+
+  it("保存するときのパスは、どれも消す対象に入る", async () => {
+    const file = new File([new Uint8Array(1)], "a", { type: "application/pdf" });
+    expect(hit(await uploadApplicantFile("abc", "resume", file))).toBe(true);
+    expect(hit(await uploadApplicantFile("abc", "photo", file))).toBe(true);
+    expect(hit(await uploadInboundLineImage("abc", Buffer.from([1]), "image/png"))).toBe(true);
+    const outbound = await uploadOutboundLineImage(Buffer.from([1]), "image/png");
+    expect(hit(`line-outbound/${outbound}`)).toBe(false);
+  });
+});
+
+describe("deleteApplicantFiles", () => {
+  it("2 つの場所を prefix で消し、1 件の失敗で残りを止めない（force）", async () => {
+    await deleteApplicantFiles("abc");
+
+    expect(deleteFilesMock.mock.calls).toEqual([
+      [{ prefix: "applicants/abc/", force: true }],
+      [{ prefix: "line-messages/abc/", force: true }],
+    ]);
+  });
+
+  it.each([0, 1])("%i 番目の場所の削除が失敗したら例外にする（呼び出し側がログに残す）", async (index) => {
+    if (index === 1) deleteFilesMock.mockResolvedValueOnce(undefined);
+    deleteFilesMock.mockRejectedValueOnce(new Error("delete failed"));
+
+    await expect(deleteApplicantFiles("abc")).rejects.toThrow("delete failed");
+    expect(deleteFilesMock).toHaveBeenCalledTimes(2);
   });
 });

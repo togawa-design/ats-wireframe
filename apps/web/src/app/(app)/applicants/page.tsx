@@ -25,8 +25,13 @@ import { ColumnSettingsForm } from "./column-settings-form";
 import { DeleteButton } from "@/components/delete-button";
 import { headers } from "next/headers";
 import { requireStaff } from "@/lib/auth";
-import { canManage, isRestrictedToOwnApplicants, restrictedPositionType } from "@/lib/permissions";
-import type { Prisma } from "@/generated/prisma/client";
+import {
+  canAccessPositionType,
+  canManage,
+  isRestrictedToOwnApplicants,
+  restrictedPositionType,
+} from "@/lib/permissions";
+import type { PositionType, Prisma } from "@/generated/prisma/client";
 
 const APPLICANT_TYPE_LABELS: Record<string, string> = {
   new_grad: "新卒",
@@ -443,11 +448,14 @@ export default async function ApplicantsPage({ searchParams }: PageProps<"/appli
                   className="h-9 w-28 rounded-md border border-input bg-transparent px-3 text-sm"
                 >
                   <option value="">(未設定)</option>
-                  {Object.entries(POSITION_TYPE_LABELS).map(([value, label]) => (
-                    <option key={value} value={value}>
-                      {label}
-                    </option>
-                  ))}
+                  {/* 自分が扱えない職種区分は選べないようにする（選んで送ると登録は断られる。FR095） */}
+                  {Object.entries(POSITION_TYPE_LABELS)
+                    .filter(([value]) => canAccessPositionType(staff, value as PositionType))
+                    .map(([value, label]) => (
+                      <option key={value} value={value}>
+                        {label}
+                      </option>
+                    ))}
                 </select>
               </div>
             </div>
