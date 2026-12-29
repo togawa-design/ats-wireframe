@@ -505,8 +505,8 @@
         <tbody>
           <tr>
             <td>氏名検索</td>
-            <td><span class="db-ref">Applicant.last_name</span> + <span class="db-ref">first_name</span>（フリガナも含む）</td>
-            <td><code>ILIKE '%keyword%'</code>（部分一致、大文字小文字無視）</td>
+            <td><span class="db-ref">Applicant.search_name</span>（姓・名・フリガナを小文字にしてつないだ検索専用の列）</td>
+            <td><code>LIKE '%keyword%'</code>（部分一致。検索語も小文字にするので大文字小文字は区別しない。pg_bigm の索引、ADR-0002）</td>
           </tr>
           <tr>
             <td>ステータス</td>

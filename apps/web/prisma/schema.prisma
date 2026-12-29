@@ -362,7 +362,14 @@ model Applicant {
 
   @@index([email], map: "applicant_email_idx")
   @@index([sf_contact_id], map: "applicant_sf_idx")
+  /// 検索専用（ADR-0002）。氏名・カナを改行でつないで小文字にした値。DB のトリガーが入れるので、アプリから書かない。画面・API・CSV・ログに出さない
+  search_name  String @default("")
+  /// 検索専用（ADR-0002）。メールを小文字にした値。DB のトリガーが入れる
+  search_email String @default("")
+
   @@index([created_at(sort: Desc)], map: "applicant_created_idx")
+  @@index([search_name(ops: raw("gin_bigm_ops"))], type: Gin, map: "applicant_search_name_bigm_idx")
+  @@index([search_email(ops: raw("gin_bigm_ops"))], type: Gin, map: "applicant_search_email_bigm_idx")
 }
 
 /// 流入元テーブル。

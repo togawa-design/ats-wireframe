@@ -275,10 +275,9 @@ describe("searchInterviewCandidates", () => {
   const staffOf = (role: string, access = "both") =>
     ({ id: STAFF_ID, role, position_type_access: access }) as never;
   const argsOf = () => prismaMock.selection.findMany.mock.calls[0][0]!;
+  // 検索専用の列（小文字にそろえた値、ADR-0002）を、氏名・カナかメールで探す
   const termWhere = (q: string) => ({
-    OR: ["last_name", "first_name", "last_name_kana", "first_name_kana", "email"].map((field) => ({
-      [field]: { contains: q, mode: "insensitive" },
-    })),
+    OR: [{ search_name: { contains: q } }, { search_email: { contains: q } }],
   });
   /** 見てよい応募者の条件 + 語ごとの条件（語どうしは AND） */
   const whereOf = (scope: object[], ...terms: string[]) => ({

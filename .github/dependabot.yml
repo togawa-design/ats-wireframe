@@ -63,4 +63,20 @@ updates:
       # (Docker の依存名はレジストリを除いた "playwright" になる。PR #58 で確認)
       - dependency-name: playwright
 
+  # E2E・手元の開発の DB のイメージ（pg_bigm を足した postgres）
+  - package-ecosystem: docker
+    directory: /apps/web/e2e
+    target-branch: develop
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:00"
+      timezone: Asia/Tokyo
+    commit-message:
+      prefix: "chore(deps)"
+    ignore:
+      # PostgreSQL のメジャー版は本番の Cloud SQL に合わせて手で上げる
+      - dependency-name: postgres
+        update-types: ["version-update:semver-major"]
+
   # GitHub Actions は、ワークフロー（.github/workflows/）を追加したときにここへ足す
