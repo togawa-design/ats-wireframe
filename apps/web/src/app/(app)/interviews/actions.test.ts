@@ -5,7 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { getCurrentStaff } from "@/lib/auth";
 import { logPermissionDenied } from "@/lib/security-log";
 import { APPLICANT_ACCESS_DENIED } from "@/lib/applicant-access";
-import { createInterview, deleteInterview } from "./actions";
+import { createInterview, deleteInterview, searchInterviewCandidates } from "./actions";
 
 vi.mock("@/lib/prisma", () => ({
   prisma: mockDeep<PrismaClient>(),
@@ -268,5 +268,127 @@ describe("deleteInterview の確認", () => {
       targetId: SELECTION_ID,
     });
     expect(prismaMock.interview.delete).not.toHaveBeenCalled();
+  });
+});
+
+describe("searchInterviewCandidates", () => {
+  const staffOf = (role: string, access = "both") =>
+    ({ id: STAFF_ID, role, position_type_access: access }) as never;
+  const argsOf = () => prismaMock.selection.findMany.mock.calls[0][0]!;
+  const termWhere = (q: string) => ({
+    OR: ["last_name", "first_name", "last_name_kana", "first_name_kana", "email"].map((field) => ({
+      [field]: { contains: q, mode: "insensitive" },
+    })),
+  });
+  /** 見てよい応募者の条件 + 語ごとの条件（語どうしは AND） */
+  const whereOf = (scope: object[], ...terms: string[]) => ({
+    applicant: { AND: [{ AND: scope }, ...terms.map(termWhere)] },
+  });
+
+  beforeEach(() => {
+    vi.mocked(getCurrentStaff).mockResolvedValue(staffOf("admin"));
+    prismaMock.selection.findMany.mockResolvedValue([] as never);
+  });
+
+  it("候補は選考の id と「姓 名（メール）」で返す", async () => {
+    prismaMock.selection.findMany.mockResolvedValue([
+      { id: SELECTION_ID, applicant: { last_name: "架空", first_name: "花子", email: "hanako@example.com" } },
+    ] as never);
+
+    expect(await searchInterviewCandidates("架空")).toEqual({
+      ok: true,
+      candidates: [{ selectionId: SELECTION_ID, label: "架空 花子（hanako@example.com）" }],
+    });
+  });
+
+  it("前後の空白を除き、氏名・カナ・メールの一部で、最大 20 件を新しい順に探す", async () => {
+    expect(await searchInterviewCandidates("  abc  ")).toEqual({ ok: true, candidates: [] });
+
+    expect(argsOf().where).toEqual(whereOf([], "abc"));
+    expect(argsOf().take).toBe(20);
+    expect(argsOf().orderBy).toEqual([{ applicant: { created_at: "desc" } }, { id: "desc" }]);
+    expect(argsOf().select).toEqual({
+      id: true,
+      applicant: { select: { last_name: true, first_name: true, email: true } },
+    });
+  });
+
+  it("半角・全角の空白で区切った語を、すべて含む応募者を探す", async () => {
+    await searchInterviewCandidates("架空\u3000 花子");
+
+    expect(argsOf().where).toEqual(whereOf([], "架空", "花子"));
+  });
+
+  it("語は 3 つまで", async () => {
+    await searchInterviewCandidates("a b c d");
+
+    expect(argsOf().where).toEqual(whereOf([], "a", "b", "c"));
+  });
+
+  it("50 文字を超える入力は 50 文字で切る", async () => {
+    await searchInterviewCandidates(`${"あ".repeat(50)}いうえ`);
+
+    expect(argsOf().where).toEqual(whereOf([], "あ".repeat(50)));
+  });
+
+  it("制御文字は除く", async () => {
+    await searchInterviewCandidates("架\u0000空\u007f");
+
+    expect(argsOf().where).toEqual(whereOf([], "架空"));
+  });
+
+  it("タブ・改行は空白とみなし、語の区切りにする（表計算からの貼り付け）", async () => {
+    await searchInterviewCandidates("架空\t太郎\n");
+
+    expect(argsOf().where).toEqual(whereOf([], "架空", "太郎"));
+  });
+
+  it.each(["", "   ", "\u3000", "\u0000", undefined, null, 1, ["架空"], { contains: "" }])(
+    "空や文字列でない入力(%j)は、DB を引かずに空を返す",
+    async (query) => {
+      expect(await searchInterviewCandidates(query)).toEqual({ ok: true, candidates: [] });
+      expect(prismaMock.selection.findMany).not.toHaveBeenCalled();
+    }
+  );
+
+  it("未ログインならエラーを返し、DB を引かない", async () => {
+    vi.mocked(getCurrentStaff).mockResolvedValue(null);
+
+    expect(await searchInterviewCandidates("架空")).toEqual({ ok: false, error: "ログインし直してください" });
+    expect(prismaMock.selection.findMany).not.toHaveBeenCalled();
+  });
+
+  it("閲覧のみ(面接を記録できない)ならエラーを返して記録し、DB を引かない", async () => {
+    vi.mocked(getCurrentStaff).mockResolvedValue(staffOf("viewer"));
+
+    expect(await searchInterviewCandidates("架空")).toEqual({
+      ok: false,
+      error: "面接を記録する権限がありません",
+    });
+    expect(logPermissionDenied).toHaveBeenCalledWith({
+      staffId: STAFF_ID,
+      permission: "record_interview",
+      targetType: "InterviewCandidates",
+    });
+    expect(prismaMock.selection.findMany).not.toHaveBeenCalled();
+  });
+
+  it("面接官は担当の応募者に限り、権限の拒否は記録しない", async () => {
+    vi.mocked(getCurrentStaff).mockResolvedValue(staffOf("interviewer"));
+
+    await searchInterviewCandidates("架空");
+
+    expect(argsOf().where).toEqual(whereOf([{ selection: { assigned_to: STAFF_ID } }], "架空"));
+    expect(logPermissionDenied).not.toHaveBeenCalled();
+  });
+
+  it("職種区分に制限のあるスタッフは、その区分と未設定の応募者に限る", async () => {
+    vi.mocked(getCurrentStaff).mockResolvedValue(staffOf("recruiter", "gino"));
+
+    await searchInterviewCandidates("架空");
+
+    expect(argsOf().where).toEqual(
+      whereOf([{ OR: [{ position_type: "gino" }, { position_type: null }] }], "架空")
+    );
   });
 });

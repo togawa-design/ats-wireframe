@@ -15,6 +15,8 @@ import {
 } from "@/components/ui/table";
 import { createApplicant, deleteApplicant, issueLineRegistrationToken } from "./actions";
 import { parseApplicantFilters, buildApplicantWhere } from "./filters";
+import { cursorArgs, pageHref, parseCursor, splitPage } from "@/lib/pagination";
+import { PageNav } from "@/components/page-nav";
 import {
   APPLICANT_COLUMNS,
   DEFAULT_APPLICANT_COLUMN_ORDER,
@@ -62,7 +64,9 @@ export default async function ApplicantsPage({ searchParams }: PageProps<"/appli
   const restrictToOwn = isRestrictedToOwnApplicants(staff);
   const positionType = restrictedPositionType(staff);
 
-  const filters = parseApplicantFilters(await searchParams);
+  const rawSearchParams = await searchParams;
+  const filters = parseApplicantFilters(rawSearchParams);
+  const requestedCursor = parseCursor(rawSearchParams);
   const conditions: Prisma.ApplicantWhereInput[] = [buildApplicantWhere(filters)];
   if (restrictToOwn) conditions.push({ selection: { assigned_to: staff!.id } });
   // FR095: 職種区分によるアクセス制限(未設定の応募者は全員が閲覧可能)。
@@ -70,9 +74,15 @@ export default async function ApplicantsPage({ searchParams }: PageProps<"/appli
     conditions.push({ OR: [{ position_type: positionType }, { position_type: null }] });
   }
   const where: Prisma.ApplicantWhereInput = conditions.length > 1 ? { AND: conditions } : conditions[0];
+  // カーソルは、今の条件で見られる行のものだけを使う（範囲外の id を起点にしない）
+  const cursor =
+    requestedCursor && (await prisma.applicant.count({ where: { AND: [where, { id: requestedCursor }] } }))
+      ? requestedCursor
+      : undefined;
 
-  const [applicants, schools, tags, mediaList, defaultFlow, headersList, columnPreference] =
+  const [applicantRows, total, schools, tags, mediaList, defaultFlow, headersList, columnPreference] =
     await Promise.all([
+      // 一度に出すのは 50 件まで（全件を読むと件数が増えたときに開けなくなる）。続きはカーソルで開く
       prisma.applicant.findMany({
         where,
         include: {
@@ -81,8 +91,10 @@ export default async function ApplicantsPage({ searchParams }: PageProps<"/appli
           line_tokens: { orderBy: { created_at: "desc" }, take: 1 },
           selection: { include: { current_stage: true } },
         },
-        orderBy: { created_at: "desc" },
+        orderBy: [{ created_at: "desc" }, { id: "desc" }],
+        ...cursorArgs(cursor),
       }),
+      prisma.applicant.count({ where }),
       prisma.school.findMany({ orderBy: { name: "asc" } }),
       prisma.tag.findMany({ orderBy: { name: "asc" } }),
       prisma.media.findMany({ orderBy: { name: "asc" } }),
@@ -93,6 +105,7 @@ export default async function ApplicantsPage({ searchParams }: PageProps<"/appli
       headers(),
       prisma.staffColumnPreference.findUnique({ where: { staff_id: staff.id } }),
     ]);
+  const { items: applicants, nextCursor } = splitPage(applicantRows);
   const stages = defaultFlow?.stages ?? [];
   // FR099: 担当者ごとの表示列・並び順の設定(未設定なら既定の並び順ですべて表示)。
   const columnOrder: ApplicantColumnKey[] = columnPreference
@@ -499,7 +512,7 @@ export default async function ApplicantsPage({ searchParams }: PageProps<"/appli
                     colSpan={1 + columnOrder.length + (canEdit ? 1 : 0)}
                     className="text-center text-muted-foreground"
                   >
-                    応募者がまだ登録されていません
+                    {cursor ? "このページに表示する応募者はありません。「最初へ」から開き直してください" : total === 0 && !hasFilters(filters) ? "応募者がまだ登録されていません" : "条件に合う応募者はいません"}
                   </TableCell>
                 </TableRow>
               )}
@@ -524,8 +537,19 @@ export default async function ApplicantsPage({ searchParams }: PageProps<"/appli
               ))}
             </TableBody>
           </Table>
+          <PageNav
+            total={total}
+            shown={applicants.length}
+            isFirstPage={!cursor}
+            firstHref={pageHref("/applicants", rawSearchParams, null)}
+            nextHref={nextCursor ? pageHref("/applicants", rawSearchParams, nextCursor) : null}
+          />
         </CardContent>
       </Card>
     </div>
   );
+}
+
+function hasFilters(filters: ReturnType<typeof parseApplicantFilters>): boolean {
+  return Object.entries(filters).some(([, v]) => (Array.isArray(v) ? v.length > 0 : Boolean(v)));
 }

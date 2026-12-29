@@ -13,6 +13,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { PAGE_SIZE } from "@/lib/pagination";
 import { requireStaff } from "@/lib/auth";
 import { canExport, canViewAnalytics, restrictedPositionType } from "@/lib/permissions";
 import { logPermissionDenied } from "@/lib/security-log";
@@ -22,6 +23,7 @@ import {
   getQrCodeBreakdown,
   getSchoolBreakdown,
   getOfferAndAcceptanceSelections,
+  countOfferAndAcceptanceSelections,
   parseFromDate,
   parseToDate,
 } from "@/lib/analytics";
@@ -39,13 +41,15 @@ export default async function AnalyticsPage({ searchParams }: PageProps<"/analyt
   const toRaw = typeof params.to === "string" ? params.to : undefined;
   const filters = { positionType, from: parseFromDate(fromRaw), to: parseToDate(toRaw) };
 
-  const [funnel, mediaBreakdown, qrCodeBreakdown, schoolBreakdown, offerSelections] =
+  const [funnel, mediaBreakdown, qrCodeBreakdown, schoolBreakdown, offerSelections, offerTotal] =
     await Promise.all([
       getFunnelData(filters),
       getMediaBreakdown(filters),
       getQrCodeBreakdown(filters),
       getSchoolBreakdown(filters),
-      getOfferAndAcceptanceSelections(filters),
+      // 画面に出すのは 50 人まで。全員は CSV で書き出す
+      getOfferAndAcceptanceSelections(filters, PAGE_SIZE),
+      countOfferAndAcceptanceSelections(filters),
     ]);
 
   const maxFunnelCount = Math.max(1, ...funnel.map((f) => f.count));
@@ -261,6 +265,14 @@ export default async function AnalyticsPage({ searchParams }: PageProps<"/analyt
               ))}
             </TableBody>
           </Table>
+          {offerTotal > offerSelections.length && (
+            <p className="px-4 py-3 text-sm text-muted-foreground">
+              全 {offerTotal.toLocaleString()} 名のうち、新しく登録された {offerSelections.length} 名を表示しています。
+              {canExport(staff)
+                ? "全員は CSV で書き出せます。"
+                : "残りの人は、応募者一覧で現在のステージを「内定」「承諾」に絞り込むと確かめられます（集計期間の条件は付きません）。"}
+            </p>
+          )}
         </CardContent>
       </Card>
     </div>
