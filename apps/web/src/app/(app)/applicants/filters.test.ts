@@ -52,14 +52,16 @@ describe("buildApplicantWhere", () => {
     expect(buildApplicantWhere({ tagIds: [] })).toEqual({});
   });
 
-  it("氏名検索は姓・名・カナのOR条件になる", () => {
-    const where = buildApplicantWhere({ q: "山田", tagIds: [] });
-    expect(where.OR).toEqual([
-      { last_name: { contains: "山田", mode: "insensitive" } },
-      { first_name: { contains: "山田", mode: "insensitive" } },
-      { last_name_kana: { contains: "山田", mode: "insensitive" } },
-      { first_name_kana: { contains: "山田", mode: "insensitive" } },
-    ]);
+  it("氏名検索は、氏名・カナをまとめた検索専用の列を小文字の語で探す（メールは探さない）", () => {
+    expect(buildApplicantWhere({ q: "山田", tagIds: [] }).search_name).toEqual({ contains: "山田" });
+    expect(buildApplicantWhere({ q: "Yamada", tagIds: [] }).search_name).toEqual({ contains: "yamada" });
+    expect(buildApplicantWhere({ q: "Yamada", tagIds: [] }).search_email).toBeUndefined();
+  });
+
+  it("氏名検索の % と _ と \\ は文字として扱い、改行・制御文字は除く", () => {
+    expect(buildApplicantWhere({ q: "10%_a\\b", tagIds: [] }).search_name).toEqual({ contains: "10\\%\\_a\\\\b" });
+    expect(buildApplicantWhere({ q: "山田\n太郎\u0000", tagIds: [] }).search_name).toEqual({ contains: "山田 太郎" });
+    expect(buildApplicantWhere({ q: "\u0007", tagIds: [] }).search_name).toBeUndefined();
   });
 
   it("タグは複数指定時にOR(in)条件になる", () => {
@@ -100,7 +102,7 @@ describe("buildApplicantWhere", () => {
     });
     expect(Object.keys(where).sort()).toEqual(
       [
-        "OR",
+        "search_name",
         "school_id",
         "tags",
         "selection",

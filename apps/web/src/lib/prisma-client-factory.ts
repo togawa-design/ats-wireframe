@@ -96,11 +96,16 @@ export function toPgConnectionOptions(databaseUrl: string): PgConnectionOptions 
   };
 }
 
-export function createPrismaClient(databaseUrl: string | undefined = process.env.DATABASE_URL): PrismaClient {
+/** 検索専用の列（ADR-0002）は、明示して選ばない限り結果に含めない（画面・API に流れないように）。 */
+const OMIT = { applicant: { search_name: true, search_email: true } } as const;
+
+export type AppPrismaClient = PrismaClient<never, typeof OMIT>;
+
+export function createPrismaClient(databaseUrl: string | undefined = process.env.DATABASE_URL): AppPrismaClient {
   if (!databaseUrl) {
     throw new Error("環境変数 DATABASE_URL を設定してください");
   }
   const { schema, ...poolConfig } = toPgConnectionOptions(databaseUrl);
   const adapter = new PrismaPg(poolConfig, schema ? { schema } : undefined);
-  return new PrismaClient({ adapter });
+  return new PrismaClient({ adapter, omit: OMIT });
 }

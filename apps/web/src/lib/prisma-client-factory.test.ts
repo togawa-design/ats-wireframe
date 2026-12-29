@@ -131,7 +131,11 @@ describe("createPrismaClient", () => {
       { schema: "tenant_a" },
     );
     const adapter = vi.mocked(PrismaPg).mock.instances[0];
-    expect(PrismaClient).toHaveBeenCalledExactlyOnceWith({ adapter });
+    // 検索専用の列は結果に含めない（ADR-0002）
+    expect(PrismaClient).toHaveBeenCalledExactlyOnceWith({
+      adapter,
+      omit: { applicant: { search_name: true, search_email: true } },
+    });
     expect(client).toBe(vi.mocked(PrismaClient).mock.instances[0]);
   });
 

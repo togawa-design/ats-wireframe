@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { toSearchTerms } from "@/lib/search-term";
 import { prisma } from "@/lib/prisma";
 import { getCurrentStaff } from "@/lib/auth";
 import {
@@ -86,22 +87,17 @@ export async function searchInterviewCandidates(query: unknown): Promise<SearchC
     return { ok: false, error: "面接を記録する権限がありません" };
   }
   if (typeof query !== "string") return { ok: true, candidates: [] };
-  // 空白で区切った語を、どれも含む応募者を探す（「山田 太郎」で姓と名にまたがって当たる）。タブ・改行は空白とみなし、ほかの制御文字は除く
-  const terms = query.replace(/[\t\n\r]/g, " ").replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 50).split(/\s+/).filter(Boolean).slice(0, 3);
+  // 空白で区切った語を、どれも含む応募者を探す（「山田 太郎」で姓と名にまたがって当たる）。
+  // 語ごとに、氏名・カナかメールに含まれるか。検索専用の列で pg_bigm の索引を使う（ADR-0002）
+  const terms = toSearchTerms(query);
   if (terms.length === 0) return { ok: true, candidates: [] };
   const selections = await prisma.selection.findMany({
     where: {
       applicant: {
         AND: [
           accessibleApplicantWhere(staff),
-          ...terms.map((q) => ({
-            OR: [
-              { last_name: { contains: q, mode: "insensitive" as const } },
-              { first_name: { contains: q, mode: "insensitive" as const } },
-              { last_name_kana: { contains: q, mode: "insensitive" as const } },
-              { first_name_kana: { contains: q, mode: "insensitive" as const } },
-              { email: { contains: q, mode: "insensitive" as const } },
-            ],
+          ...terms.map((term) => ({
+            OR: [{ search_name: { contains: term } }, { search_email: { contains: term } }],
           })),
         ],
       },

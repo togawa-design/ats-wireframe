@@ -709,6 +709,8 @@
           <tr><td><code>sf_employment_cache</code></td><td>JSONB</td><td>YES</td><td>NULL</td><td>SF側の採用状況キャッシュ（30分TTL）</td></tr>
           <tr><td><code>created_at</code></td><td>TIMESTAMP</td><td>NO</td><td>CURRENT_TIMESTAMP</td><td></td></tr>
           <tr><td><code>updated_at</code></td><td>TIMESTAMP</td><td>NO</td><td>CURRENT_TIMESTAMP</td><td>更新トリガーで自動更新</td></tr>
+          <tr><td><code>search_name</code></td><td>TEXT</td><td>NO</td><td>''</td><td><span class="badge badge-new">NEW</span> 検索専用。姓・名・姓カナ・名カナを改行でつないで小文字にした値。トリガー <code>applicant_search_columns</code> が登録・更新のたびに入れる。画面・API・CSV に出さない（ADR-0002）</td></tr>
+          <tr><td><code>search_email</code></td><td>TEXT</td><td>NO</td><td>''</td><td><span class="badge badge-new">NEW</span> 検索専用。メールを小文字にした値。同じトリガーが入れる（ADR-0002）</td></tr>
         </tbody>
       </table>
       <table class="idx-table" style="margin-top:12px;">
@@ -718,6 +720,8 @@
           <tr><td><code>applicant_line_idx</code></td><td>line_user_id</td><td>UNIQUE（PARTIAL NOT NULL）</td><td>LINE user_id による逆引き</td></tr>
           <tr><td><code>applicant_sf_idx</code></td><td>sf_contact_id</td><td>BTREE</td><td>SF同期時の高速ルックアップ</td></tr>
           <tr><td><code>applicant_created_idx</code></td><td>created_at DESC</td><td>BTREE</td><td>最近のエントリー一覧</td></tr>
+          <tr><td><code>applicant_search_name_bigm_idx</code></td><td>search_name</td><td>GIN（gin_bigm_ops、拡張 pg_bigm）</td><td>応募者一覧のキーワード・面接の候補検索の部分一致（ADR-0002）</td></tr>
+          <tr><td><code>applicant_search_email_bigm_idx</code></td><td>search_email</td><td>GIN（gin_bigm_ops、拡張 pg_bigm）</td><td>面接の候補検索のメールの部分一致（ADR-0002）</td></tr>
         </tbody>
       </table>
     </div>
