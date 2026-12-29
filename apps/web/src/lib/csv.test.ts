@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { toCsv } from "./csv";
+import { CSV_BOM, csvHeaderLine, csvLines, toCsv } from "./csv";
 
 describe("toCsv", () => {
   it("BOM付きでヘッダーとデータ行を出力する", () => {
@@ -32,5 +32,35 @@ describe("toCsv", () => {
   it("行が0件でもヘッダーだけ出力する", () => {
     const csv = toCsv([], [{ key: "name", label: "氏名" }]);
     expect(csv).toBe("﻿氏名");
+  });
+});
+
+describe("分けて書き出すための行の組み立て", () => {
+  const headers = [
+    { key: "name" as const, label: "氏名" },
+    { key: "note" as const, label: "メモ,\"欄\"" },
+  ];
+
+  it("\\r だけ・\\r\\n を含む値は引用符で囲む", () => {
+    expect(csvLines([{ name: "a\rb", note: "c\r\nd" }], headers)).toEqual(['"a\rb","c\r\nd"']);
+  });
+
+  it("見出しの行と、行ごとの文字列を、改行なしで返す。0件なら空", () => {
+    expect(csvHeaderLine(headers)).toBe('氏名,"メモ,""欄"""');
+    expect(csvLines([{ name: "架空", note: "" }], headers)).toEqual(["架空,"]);
+    expect(csvLines([], headers)).toEqual([]);
+  });
+
+  it("BOM・見出し・塊ごとの行を \\r\\n でつなぐと、toCsv と同じになる", () => {
+    const rows = [
+      { name: "一", note: "x" },
+      { name: "二", note: "y\rz" },
+      { name: "三", note: "" },
+    ];
+    const chunked = [rows.slice(0, 2), rows.slice(2)].reduce(
+      (csv, batch) => csv + "\r\n" + csvLines(batch, headers).join("\r\n"),
+      CSV_BOM + csvHeaderLine(headers)
+    );
+    expect(chunked).toBe(toCsv(rows, headers));
   });
 });
