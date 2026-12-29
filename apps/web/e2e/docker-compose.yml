@@ -1,7 +1,12 @@
 name: ats-web-e2e
 services:
   postgres:
-    image: postgres:16-alpine
+    # pg_bigm を足したイメージ（e2e/postgres.Dockerfile）。本番の Cloud SQL と同じ拡張を使う
+    build:
+      context: .
+      dockerfile: postgres.Dockerfile
+    image: ats-web-e2e-postgres:16-bigm
+    command: ["postgres", "-c", "shared_preload_libraries=pg_bigm"]
     restart: "no"
     environment:
       POSTGRES_USER: postgres

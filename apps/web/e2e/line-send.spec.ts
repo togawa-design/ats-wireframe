@@ -16,7 +16,8 @@ test("LINE連携済みの応募者にメッセージを送信すると結果が�
   const url = await row.locator("code").getAttribute("title");
   const token = new URL(url!).searchParams.get("token");
   await request.post("/api/line/register", {
-    data: { token, lineUserId: `Ue2esend${Date.now()}` },
+    headers: { Authorization: `Bearer e2e:Ue2esend${Date.now()}` },
+    data: { token },
   });
 
   await page.goto("/line-send");

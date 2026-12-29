@@ -37,8 +37,9 @@ export async function GET(request: Request) {
     school_name: applicant.school?.name ?? null,
     department: applicant.department,
     phone: applicant.phone,
-    resume_url: applicant.resume_url,
-    photo_url: applicant.photo_url,
+    // 保存先は返さず、提出済みかどうかだけを返す
+    resume_submitted: !!applicant.resume_url,
+    photo_submitted: !!applicant.photo_url,
     steps,
   });
 }

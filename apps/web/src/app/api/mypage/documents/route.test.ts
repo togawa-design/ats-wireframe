@@ -26,12 +26,19 @@ function makeRequest(formData: FormData, authHeader?: string) {
   });
 }
 
+// 先頭のバイトも確かめるので、中身は種類どおりの署名で始める
+function fileWith(signature: number[], name: string, type: string, size: number) {
+  const bytes = new Uint8Array(size);
+  bytes.set(signature.slice(0, size));
+  return new File([bytes], name, { type });
+}
+
 function pdfFile(name = "es.pdf", size = 100) {
-  return new File([new Uint8Array(size)], name, { type: "application/pdf" });
+  return fileWith([0x25, 0x50, 0x44, 0x46, 0x2d], name, "application/pdf", size);
 }
 
 function jpgFile(name = "photo.jpg", size = 100) {
-  return new File([new Uint8Array(size)], name, { type: "image/jpeg" });
+  return fileWith([0xff, 0xd8, 0xff], name, "image/jpeg", size);
 }
 
 describe("POST /api/mypage/documents", () => {
@@ -93,6 +100,24 @@ describe("POST /api/mypage/documents", () => {
     expect(res.status).toBe(400);
   });
 
+  it.each([
+    ["resume", "application/pdf"],
+    ["photo", "image/jpeg"],
+  ])("%s: 申告は %s でも中身が違えば400で、保存しない", async (kind, type) => {
+    vi.mocked(verifyLiffIdToken).mockResolvedValue("U123");
+    prismaMock.applicant.findUnique.mockResolvedValue({ id: "applicant-1" } as never);
+    vi.mocked(uploadApplicantFile).mockClear();
+    const form = new FormData();
+    form.set("kind", kind);
+    form.set("file", new File(["<script></script>"], "x", { type }));
+
+    const res = await POST(makeRequest(form, "Bearer token"));
+
+    expect(res.status).toBe(400);
+    expect(uploadApplicantFile).not.toHaveBeenCalled();
+    expect(prismaMock.applicant.update).not.toHaveBeenCalled();
+  });
+
   it("有効なPDFならアップロードしresume_urlを更新する", async () => {
     vi.mocked(verifyLiffIdToken).mockResolvedValue("U123");
     prismaMock.applicant.findUnique.mockResolvedValue({ id: "applicant-1" } as never);
@@ -105,7 +130,8 @@ describe("POST /api/mypage/documents", () => {
     const body = await res.json();
 
     expect(res.status).toBe(200);
-    expect(body.url).toBe("https://storage.example.com/es.pdf");
+    // 保存先（パス）は応募者に返さない
+    expect(body).toEqual({ ok: true, submitted: true });
     expect(uploadApplicantFile).toHaveBeenCalledWith("applicant-1", "resume", expect.any(File));
     expect(prismaMock.applicant.update).toHaveBeenCalledWith({
       where: { id: "applicant-1" },

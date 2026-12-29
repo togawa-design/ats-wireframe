@@ -15,7 +15,7 @@ test("監査ログ画面にログインと選考ステータス変更が記録�
   ).toBeVisible();
 
   await page.goto("/selections");
-  await page.getByRole("button", { name: "リスト" }).click();
+  await page.getByRole("link", { name: "リスト" }).click();
   const row = page.getByRole("row").filter({ hasText: `${lastName} ${firstName}` });
   await row.getByRole("button", { name: "次のステージへ" }).click();
   await expect(row.getByText("書類選考")).toBeVisible();

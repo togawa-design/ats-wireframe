@@ -1,10 +1,12 @@
-import { describe, expect, it, vi } from "vitest";
-import { mockDeep, type DeepMockProxy } from "vitest-mock-extended";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { mockDeep, mockReset, type DeepMockProxy } from "vitest-mock-extended";
 import type { PrismaClient } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import { getCurrentStaff } from "@/lib/auth";
+import { logPermissionDenied } from "@/lib/security-log";
+import { APPLICANT_ACCESS_DENIED } from "@/lib/applicant-access";
 import { sendTextMessage, sendImageMessage } from "@/lib/line/client";
-import { uploadLineMessageImage } from "@/lib/firebase/storage";
+import { uploadOutboundLineImage } from "@/lib/firebase/storage";
 import { sendApplicantLineMessage } from "./line-actions";
 
 vi.mock("@/lib/prisma", () => ({
@@ -19,12 +21,21 @@ vi.mock("@/lib/line/client", () => ({
   describeLineSendError: vi.fn((e: unknown) => (e instanceof Error ? e.message : "LINE送信に失敗しました")),
 }));
 vi.mock("@/lib/firebase/storage", () => ({
-  uploadLineMessageImage: vi.fn(),
+  uploadOutboundLineImage: vi.fn(),
+}));
+vi.mock("@/lib/public-origin", () => ({
+  publicAppOrigin: vi.fn(async () => "https://ats.example.com"),
+}));
+vi.mock("@/lib/security-log", () => ({
+  logPermissionDenied: vi.fn(),
 }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 
 const prismaMock = prisma as unknown as DeepMockProxy<PrismaClient>;
-const mockStaff = { id: "staff-1", role: "admin" } as never;
+const APPLICANT_ID = "11111111-1111-4111-8111-111111111111";
+const STAFF_ID = "44444444-4444-4444-8444-444444444441";
+const STAFF_ID_2 = "44444444-4444-4444-8444-444444444442";
+const mockStaff = { id: STAFF_ID, role: "admin" } as never;
 
 function textForm(text: string) {
   const form = new FormData();
@@ -42,17 +53,24 @@ function jpgFile(size = 100) {
   return new File([new Uint8Array(size)], "photo.jpg", { type: "image/jpeg" });
 }
 
+beforeEach(() => {
+  vi.resetAllMocks();
+  mockReset(prismaMock);
+  // 既定は「見てよい応募者」。拒否のテストでは 0 にする
+  prismaMock.applicant.count.mockResolvedValue(1);
+});
+
 describe("sendApplicantLineMessage", () => {
   it("未ログインなら例外を投げる", async () => {
     vi.mocked(getCurrentStaff).mockResolvedValue(null);
-    await expect(sendApplicantLineMessage("applicant-1", textForm("hi"))).rejects.toThrow(
+    await expect(sendApplicantLineMessage(APPLICANT_ID, textForm("hi"))).rejects.toThrow(
       "ログインが必要です"
     );
   });
 
   it("閲覧のみロールでは権限エラーになる", async () => {
-    vi.mocked(getCurrentStaff).mockResolvedValue({ id: "staff-2", role: "viewer" } as never);
-    await expect(sendApplicantLineMessage("applicant-1", textForm("hi"))).rejects.toThrow(
+    vi.mocked(getCurrentStaff).mockResolvedValue({ id: STAFF_ID_2, role: "viewer" } as never);
+    await expect(sendApplicantLineMessage(APPLICANT_ID, textForm("hi"))).rejects.toThrow(
       "この操作を行う権限がありません"
     );
   });
@@ -60,7 +78,7 @@ describe("sendApplicantLineMessage", () => {
   it("応募者が存在しなければ例外を投げる", async () => {
     vi.mocked(getCurrentStaff).mockResolvedValue(mockStaff);
     prismaMock.applicant.findUnique.mockResolvedValue(null);
-    await expect(sendApplicantLineMessage("applicant-1", textForm("hi"))).rejects.toThrow(
+    await expect(sendApplicantLineMessage(APPLICANT_ID, textForm("hi"))).rejects.toThrow(
       "応募者が見つかりません"
     );
   });
@@ -71,7 +89,7 @@ describe("sendApplicantLineMessage", () => {
       line_user_id: "U1",
       hire_type: "mid_career",
     } as never);
-    await expect(sendApplicantLineMessage("applicant-1", textForm("hi"))).resolves.toEqual({
+    await expect(sendApplicantLineMessage(APPLICANT_ID, textForm("hi"))).resolves.toEqual({
       ok: false,
       error: "中途応募者はLINE機能の対象外です",
     });
@@ -83,7 +101,7 @@ describe("sendApplicantLineMessage", () => {
       line_user_id: null,
       hire_type: "new_grad",
     } as never);
-    await expect(sendApplicantLineMessage("applicant-1", textForm("hi"))).resolves.toEqual({
+    await expect(sendApplicantLineMessage(APPLICANT_ID, textForm("hi"))).resolves.toEqual({
       ok: false,
       error: "LINE未連携の応募者です",
     });
@@ -95,7 +113,7 @@ describe("sendApplicantLineMessage", () => {
       line_user_id: "U1",
       hire_type: "new_grad",
     } as never);
-    await expect(sendApplicantLineMessage("applicant-1", textForm(""))).resolves.toEqual({
+    await expect(sendApplicantLineMessage(APPLICANT_ID, textForm(""))).resolves.toEqual({
       ok: false,
       error: "メッセージを入力するか、画像を選択してください",
     });
@@ -108,13 +126,13 @@ describe("sendApplicantLineMessage", () => {
       hire_type: "new_grad",
     } as never);
 
-    const result = await sendApplicantLineMessage("applicant-1", textForm("こんにちは"));
+    const result = await sendApplicantLineMessage(APPLICANT_ID, textForm("こんにちは"));
 
     expect(result).toEqual({ ok: true });
     expect(sendTextMessage).toHaveBeenCalledWith("U1", "こんにちは");
     expect(prismaMock.lineMessage.create).toHaveBeenCalledWith({
       data: {
-        applicant_id: "applicant-1",
+        applicant_id: APPLICANT_ID,
         direction: "outbound",
         message_type: "text",
         content: "こんにちは",
@@ -130,7 +148,7 @@ describe("sendApplicantLineMessage", () => {
     } as never);
     vi.mocked(sendTextMessage).mockRejectedValue(new Error("400 - Bad Request"));
 
-    await expect(sendApplicantLineMessage("applicant-1", textForm("こんにちは"))).resolves.toEqual({
+    await expect(sendApplicantLineMessage(APPLICANT_ID, textForm("こんにちは"))).resolves.toEqual({
       ok: false,
       error: "400 - Bad Request",
     });
@@ -145,7 +163,7 @@ describe("sendApplicantLineMessage", () => {
     } as never);
 
     await expect(
-      sendApplicantLineMessage("applicant-1", imageForm(jpgFile(10 * 1024 * 1024 + 1)))
+      sendApplicantLineMessage(APPLICANT_ID, imageForm(jpgFile(10 * 1024 * 1024 + 1)))
     ).resolves.toEqual({ ok: false, error: "画像サイズは10MB以下にしてください" });
   });
 
@@ -157,7 +175,7 @@ describe("sendApplicantLineMessage", () => {
     } as never);
     const pngFile = new File([new Uint8Array(10)], "photo.png", { type: "image/png" });
 
-    await expect(sendApplicantLineMessage("applicant-1", imageForm(pngFile))).resolves.toEqual({
+    await expect(sendApplicantLineMessage(APPLICANT_ID, imageForm(pngFile))).resolves.toEqual({
       ok: false,
       error: "JPG画像を選択してください",
     });
@@ -169,24 +187,53 @@ describe("sendApplicantLineMessage", () => {
       line_user_id: "U1",
       hire_type: "new_grad",
     } as never);
-    vi.mocked(uploadLineMessageImage).mockResolvedValue("https://storage.example.com/a.jpg");
+    vi.mocked(uploadOutboundLineImage).mockResolvedValue("a.jpg");
 
-    const result = await sendApplicantLineMessage("applicant-1", imageForm(jpgFile()));
+    const result = await sendApplicantLineMessage(APPLICANT_ID, imageForm(jpgFile()));
 
     expect(result).toEqual({ ok: true });
-    expect(uploadLineMessageImage).toHaveBeenCalledWith(
-      "applicant-1",
+    expect(uploadOutboundLineImage).toHaveBeenCalledWith(
       expect.any(Buffer),
       "image/jpeg"
     );
-    expect(sendImageMessage).toHaveBeenCalledWith("U1", "https://storage.example.com/a.jpg");
+    expect(sendImageMessage).toHaveBeenCalledWith("U1", "https://ats.example.com/api/line-images/a.jpg");
     expect(prismaMock.lineMessage.create).toHaveBeenCalledWith({
       data: {
-        applicant_id: "applicant-1",
+        applicant_id: APPLICANT_ID,
         direction: "outbound",
         message_type: "image",
-        file_url: "https://storage.example.com/a.jpg",
+        file_url: "https://ats.example.com/api/line-images/a.jpg",
       },
     });
+  });
+});
+
+describe("見てよい応募者かの確認", () => {
+  const restricted = { id: STAFF_ID, role: "recruiter", position_type_access: "gino" } as never;
+
+  it.each([
+    ["別の職種区分の応募者", APPLICANT_ID],
+    ["UUID でない id", "applicant-x"],
+  ])("%s には送らず、失敗結果を返して記録する", async (_name, id) => {
+    vi.mocked(getCurrentStaff).mockResolvedValue(restricted);
+    prismaMock.applicant.count.mockResolvedValue(0);
+
+    await expect(sendApplicantLineMessage(id, textForm("こんにちは"))).resolves.toEqual({
+      ok: false,
+      error: APPLICANT_ACCESS_DENIED,
+    });
+
+    expect(logPermissionDenied).toHaveBeenCalledTimes(1);
+    expect(logPermissionDenied).toHaveBeenCalledWith({
+      staffId: STAFF_ID,
+      permission: "applicant_access",
+      targetType: "Applicant",
+      targetId: id === APPLICANT_ID ? APPLICANT_ID : undefined,
+    });
+    expect(prismaMock.applicant.findUnique).not.toHaveBeenCalled();
+    expect(sendTextMessage).not.toHaveBeenCalled();
+    expect(sendImageMessage).not.toHaveBeenCalled();
+    expect(uploadOutboundLineImage).not.toHaveBeenCalled();
+    expect(prismaMock.lineMessage.create).not.toHaveBeenCalled();
   });
 });

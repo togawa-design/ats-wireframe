@@ -13,7 +13,7 @@ import {
 } from "@/components/ui/table";
 import { createSchool, deleteSchool } from "./actions";
 import { DeleteButton } from "@/components/delete-button";
-import { getCurrentStaff } from "@/lib/auth";
+import { requireStaff } from "@/lib/auth";
 import { canManage } from "@/lib/permissions";
 
 const SCHOOL_TYPE_LABELS: Record<string, string> = {
@@ -25,8 +25,8 @@ const SCHOOL_TYPE_LABELS: Record<string, string> = {
 };
 
 export default async function SchoolsPage() {
-  const staff = await getCurrentStaff();
-  const canEdit = staff ? canManage(staff) : false;
+  const staff = await requireStaff();
+  const canEdit = canManage(staff);
 
   const schools = await prisma.school.findMany({ orderBy: { name: "asc" } });
 

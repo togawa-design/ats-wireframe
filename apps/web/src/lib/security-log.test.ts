@@ -86,6 +86,56 @@ describe("logSecurityEvent", () => {
   });
 });
 
+describe("applicant.deleted", () => {
+  it("ファイルの後始末の失敗は、severity ERROR と reason を付けて出す", async () => {
+    await mockHeaders([]);
+    const log = captureLog();
+
+    await logSecurityEvent({
+      event: "applicant.deleted",
+      result: "failure",
+      severity: "ERROR",
+      reason: "file_cleanup_failed",
+      message: "m",
+      targetType: "Applicant",
+      targetId: "applicant-1",
+    });
+
+    expect(log.lastLine()).toMatchObject({
+      severity: "ERROR",
+      event: "applicant.deleted",
+      result: "failure",
+      reason: "file_cleanup_failed",
+      targetId: "applicant-1",
+    });
+  });
+});
+
+describe("outsideBusinessHours", () => {
+  it.each([true, false])("%s はそのまま JSON に出る（false も省かない）", async (value) => {
+    await mockHeaders([]);
+    const log = captureLog();
+
+    await logSecurityEvent({
+      event: "applicant.deleted",
+      result: "success",
+      message: "m",
+      outsideBusinessHours: value,
+    });
+
+    expect(log.lastLine()).toMatchObject({ event: "applicant.deleted", outsideBusinessHours: value });
+  });
+
+  it("指定しないログには項目を出さない", async () => {
+    await mockHeaders([]);
+    const log = captureLog();
+
+    await logSecurityEvent({ event: "auth.login", result: "success", message: "m" });
+
+    expect(log.lastLine()).not.toHaveProperty("outsideBusinessHours");
+  });
+});
+
 describe("logAuthFailed / logPermissionDenied", () => {
   it("auth.failed に理由を付けて出す", async () => {
     await mockHeaders([]);

@@ -38,10 +38,8 @@ E2Eは2階層で運用する。
 
 - `firebase-tools` 16 は Node 22.12 以上で動く（依存の superstatic 12 が `^22.12.0 || 24 || 26` を要求する）。
 - Firebase Emulator は Java 25 以上が要る（firebase-tools 16 から。古い Java では起動しない）。macOS では `brew install openjdk@25` で入れ、E2E を動かすシェルで `PATH="$(brew --prefix openjdk@25)/bin:$PATH" npm run test:e2e` のように Java 25 を先に見つかるようにする。
-- ローカルでDockerが使えない場合、`npx prisma dev` で代替の使い捨てPostgresを起動して動作確認できる（本番運用の構成ではないため、CIでは必ずDocker Composeを使うこと）。`npm run test:e2e` は前処理で Docker を使うので、次のように手で実行する。
-  1. `prisma dev` の接続先（localhost のもの）を `E2E_DATABASE_URL` に入れる
-  2. `DATABASE_URL="$E2E_DATABASE_URL" npx prisma migrate deploy` と `DATABASE_URL="$E2E_DATABASE_URL" npx prisma generate`
-  3. `FIREBASE_AUTH_EMULATOR_HOST=localhost:9099 FIREBASE_STORAGE_EMULATOR_HOST=localhost:9199 npx firebase emulators:exec --project fujiarte-ats-e2e --only auth,storage "playwright test"`
+- E2E と手元の開発の DB は、pg_bigm（本番の Cloud SQL と同じ部分一致の索引の拡張、ADR-0002）を足したイメージを `e2e/postgres.Dockerfile` から作る。初回はビルドに数分かかり、ソースを取るためにネットワークが要る。pg_bigm の版を変えるときは、Dockerfile の版とチェックサムを一緒に変える（上げるときは pg_bigm のリリースノートを確かめる）。
+- `npx prisma dev` の使い捨ての DB には pg_bigm が入らず、マイグレーションが通らないので、E2E には使えない。Docker を使う。
 - Prisma 7 は `.env` を自動で読まず、クライアントの生成も自動ではない。`npm ci` のあとや `prisma/schema.prisma` を変えたあとは、`DATABASE_URL` を設定して `npx prisma generate` を実行する（`npm run test:e2e` は前処理で生成する）。
 
 ## 今後の課題（未着手）

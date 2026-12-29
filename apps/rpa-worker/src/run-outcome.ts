@@ -22,7 +22,7 @@ export function httpStatusFor(status: WatchResult['status']): number {
 }
 
 export type RunLogEntry = {
-  severity: 'INFO' | 'ERROR';
+  severity: 'INFO' | 'WARNING' | 'ERROR';
   message: string;
   event: 'rpa.watch.succeeded' | 'rpa.watch.failed';
   result: 'success' | 'failure';
@@ -56,6 +56,20 @@ export function responseBodyFor(result: WatchResult): RunResponseBody {
 
 /** 監視の結果から構造化ログの 1 行を作る。応募者の一覧（newRecords）は個人情報なので出さない。 */
 export function logEntryFor(media: string, result: WatchResult, requestId?: string): RunLogEntry {
+  if (result.status === 'ok' && result.warning) {
+    // 0 件が続いて ok に戻したとき。取得の失敗が続いている可能性も残るので、理由を残して WARNING にする
+    return {
+      severity: 'WARNING',
+      message: '媒体の監視は成功扱いにしましたが、一覧が 0 件のままです',
+      event: 'rpa.watch.succeeded',
+      result: 'success',
+      media,
+      detail: truncate(result.detail),
+      newCount: result.newCount,
+      totalCount: result.totalCount,
+      requestId,
+    };
+  }
   if (result.status === 'ok') {
     return {
       severity: 'INFO',

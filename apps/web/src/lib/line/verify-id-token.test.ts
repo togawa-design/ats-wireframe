@@ -16,6 +16,17 @@ describe("verifyLiffIdToken", () => {
     expect(userId).toBe("Uabc123");
   });
 
+  it("Cloud Run の上（K_SERVICE あり）では、エミュレーターの設定があっても e2e: を信頼しない", async () => {
+    vi.stubEnv("FIREBASE_AUTH_EMULATOR_HOST", "localhost:9099");
+    vi.stubEnv("K_SERVICE", "web");
+    vi.stubEnv("LINE_LOGIN_CHANNEL_ID", "12345");
+    const fetchMock = vi.fn().mockResolvedValue({ ok: false, json: async () => ({}) });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(verifyLiffIdToken("e2e:Uabc123")).rejects.toThrow("LINEログインの検証に失敗しました");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it("E2E環境でも e2e: 接頭辞が無ければ実際のLINE検証エンドポイントを呼ぶ", async () => {
     vi.stubEnv("FIREBASE_AUTH_EMULATOR_HOST", "localhost:9099");
     vi.stubEnv("LINE_LOGIN_CHANNEL_ID", "12345");

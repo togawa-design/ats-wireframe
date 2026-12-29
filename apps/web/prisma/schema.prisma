@@ -44,8 +44,23 @@ enum AuditAction {
   line_send
   edit_applicant
   document_export
+  delete_applicant
+  business_hours_change
 
   @@map("audit_action")
+}
+
+/// 業務時間の設定（1 行だけ。id は常に 1）。監視で使う（security.html の異常検知。
+/// 2026-12-29 小川さん決定: 管理者の画面で変える）。時刻は日本時間。行が無いときは平日 9〜19 時とみなす。
+model BusinessHours {
+  id           Int      @id @default(1) @db.SmallInt
+  // 業務日の曜日（0=日 1=月 … 6=土）
+  weekdays     Int[]    @db.SmallInt
+  // 0 時からの分（例: 9 時 = 540）。start_minute 以上 end_minute 未満を業務時間とする
+  start_minute Int      @db.SmallInt
+  end_minute   Int      @db.SmallInt
+  updated_by   String?  @db.Uuid
+  updated_at   DateTime @updatedAt
 }
 
 /// 担当者テーブル。他の全テーブルの created_by / assigned_to / changed_by が参照する。
@@ -347,7 +362,14 @@ model Applicant {
 
   @@index([email], map: "applicant_email_idx")
   @@index([sf_contact_id], map: "applicant_sf_idx")
+  /// 検索専用（ADR-0002）。氏名・カナを改行でつないで小文字にした値。DB のトリガーが入れるので、アプリから書かない。画面・API・CSV・ログに出さない
+  search_name  String @default("")
+  /// 検索専用（ADR-0002）。メールを小文字にした値。DB のトリガーが入れる
+  search_email String @default("")
+
   @@index([created_at(sort: Desc)], map: "applicant_created_idx")
+  @@index([search_name(ops: raw("gin_bigm_ops"))], type: Gin, map: "applicant_search_name_bigm_idx")
+  @@index([search_email(ops: raw("gin_bigm_ops"))], type: Gin, map: "applicant_search_email_bigm_idx")
 }
 
 /// 流入元テーブル。
@@ -403,7 +425,8 @@ model LineRegistrationToken {
   used_at      DateTime?
   created_at   DateTime  @default(now())
 
-  applicant Applicant @relation(fields: [applicant_id], references: [id])
+  // 応募者を削除したら、発行したリンクも消す（残っていると応募者を削除できない）
+  applicant Applicant @relation(fields: [applicant_id], references: [id], onDelete: Cascade)
 }
 
 // ===== STEP 3: 選考管理 =====
@@ -435,6 +458,8 @@ model Selection {
   current_stage_id String          @db.Uuid
   result           SelectionResult @default(pending)
   assigned_to      String?         @db.Uuid
+  /// 選考の一覧・カンバンを新しい順に並べるため（既存の行は応募者の登録日時で埋めた）
+  created_at       DateTime        @default(now())
 
   applicant     Applicant          @relation(fields: [applicant_id], references: [id], onDelete: Cascade)
   flow          SelectionFlow      @relation(fields: [flow_id], references: [id])
@@ -445,6 +470,8 @@ model Selection {
 
   @@index([current_stage_id], map: "selection_stage_idx")
   @@index([result], map: "selection_result_idx")
+  @@index([created_at(sort: Desc), id(sort: Desc)], map: "selection_created_idx")
+  @@index([current_stage_id, created_at(sort: Desc), id(sort: Desc)], map: "selection_stage_created_idx")
 }
 
 /// 選考履歴ログ(追記のみ)。
@@ -483,6 +510,11 @@ model Interview {
   stage                SelectionStage       @relation("InterviewStage", fields: [stage_id], references: [id])
   interviewer          Staff                @relation("InterviewInterviewer", fields: [interviewer_id], references: [id])
   evaluation_responses EvaluationResponse[]
+
+  // 面接の一覧（新しい順に 50 件ずつ）と、面接官の自分の面接・選考からの結合で使う
+  @@index([scheduled_at(sort: Desc), id], map: "interview_scheduled_idx")
+  @@index([interviewer_id, scheduled_at(sort: Desc)], map: "interview_interviewer_idx")
+  @@index([selection_id], map: "interview_selection_idx")
 }
 
 /// 評価シートテンプレート。
@@ -641,4 +673,5 @@ model SurveyResponse {
   applicant Applicant @relation(fields: [applicant_id], references: [id], onDelete: Cascade)
 
   @@unique([survey_id, applicant_id])
+  @@index([survey_id, submitted_at(sort: Desc), id(sort: Desc)], map: "survey_response_submitted_idx")
 }

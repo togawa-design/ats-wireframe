@@ -4,7 +4,8 @@ import type { PrismaClient } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import { verifySessionCookie } from "@/lib/firebase/admin";
 import { logAuthFailed } from "@/lib/security-log";
-import { getCurrentStaff } from "./auth";
+import { redirect } from "next/navigation";
+import { getCurrentStaff, requireStaff } from "./auth";
 
 vi.mock("@/lib/prisma", () => ({
   prisma: mockDeep<PrismaClient>(),
@@ -15,6 +16,12 @@ vi.mock("@/lib/firebase/admin", () => ({
 }));
 vi.mock("@/lib/security-log", () => ({
   logAuthFailed: vi.fn(),
+}));
+vi.mock("next/navigation", () => ({
+  // 本物の redirect と同じく、例外を投げて後ろの処理を止める
+  redirect: vi.fn((url: string) => {
+    throw new Error(`NEXT_REDIRECT ${url}`);
+  }),
 }));
 const cookieStoreMock = { get: vi.fn() };
 vi.mock("next/headers", () => ({
@@ -64,5 +71,30 @@ describe("getCurrentStaff", () => {
     prismaMock.staff.findUnique.mockResolvedValue({ id: "s1", is_active: true } as never);
     expect(await getCurrentStaff()).toMatchObject({ id: "s1" });
     expect(logAuthFailed).not.toHaveBeenCalled();
+  });
+});
+
+describe("requireStaff", () => {
+  it("有効な担当者なら返し、移動しない", async () => {
+    vi.mocked(verifySessionCookie).mockResolvedValue({ email: "a@b.com" } as never);
+    prismaMock.staff.findUnique.mockResolvedValue({ id: "s1", is_active: true } as never);
+    expect(await requireStaff()).toMatchObject({ id: "s1" });
+    expect(redirect).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["Cookie が無い", () => cookieStoreMock.get.mockReturnValue(undefined)],
+    ["Cookie が無効", () => vi.mocked(verifySessionCookie).mockRejectedValue(new Error("expired"))],
+    [
+      "担当者が停止中",
+      () => {
+        vi.mocked(verifySessionCookie).mockResolvedValue({ email: "a@b.com" } as never);
+        prismaMock.staff.findUnique.mockResolvedValue({ id: "s1", is_active: false } as never);
+      },
+    ],
+  ])("%s なら /login へ移す", async (_name, arrange) => {
+    arrange();
+    await expect(requireStaff()).rejects.toThrow("NEXT_REDIRECT /login");
+    expect(redirect).toHaveBeenCalledWith("/login");
   });
 });

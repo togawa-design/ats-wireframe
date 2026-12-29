@@ -1,7 +1,7 @@
-import { notFound, redirect } from "next/navigation";
+import { notFound } from "next/navigation";
 import Link from "next/link";
 import { prisma } from "@/lib/prisma";
-import { getCurrentStaff } from "@/lib/auth";
+import { requireStaff } from "@/lib/auth";
 import {
   canManage,
   canSendLine,
@@ -32,8 +32,7 @@ const HIRE_TYPE_LABELS: Record<string, string> = {
 export default async function ApplicantDetailPage({ params }: PageProps<"/applicants/[id]">) {
   const { id } = await params;
 
-  const staff = await getCurrentStaff();
-  if (!staff) redirect("/login");
+  const staff = await requireStaff();
   const canEdit = canManage(staff);
   const canChat = canSendLine(staff);
   const restrictToOwn = isRestrictedToOwnApplicants(staff);
@@ -207,7 +206,7 @@ export default async function ApplicantDetailPage({ params }: PageProps<"/applic
             note="PDF・5MB以下"
             accept="application/pdf"
             kind="resume"
-            url={applicant.resume_url}
+            url={applicant.resume_url ? `/api/files/applicants/${applicant.id}/resume` : null}
             canEdit={canEdit}
             uploadAction={uploadApplicantDocument.bind(null, applicant.id)}
           />
@@ -216,7 +215,7 @@ export default async function ApplicantDetailPage({ params }: PageProps<"/applic
             note="JPG・5MB以下"
             accept="image/jpeg"
             kind="photo"
-            url={applicant.photo_url}
+            url={applicant.photo_url ? `/api/files/applicants/${applicant.id}/photo` : null}
             canEdit={canEdit}
             uploadAction={uploadApplicantDocument.bind(null, applicant.id)}
           />
@@ -361,7 +360,7 @@ function MessageBubble({
     >
       {message.message_type === "image" && message.file_url ? (
         // eslint-disable-next-line @next/next/no-img-element
-        <img src={message.file_url} alt="送信画像" className="max-h-48 rounded-md" />
+        <img src={`/api/files/line-messages/${message.id}`} alt="送信画像" className="max-h-48 rounded-md" />
       ) : (
         <p className="whitespace-pre-wrap">{message.content}</p>
       )}

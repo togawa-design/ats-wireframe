@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { getCurrentStaff } from "@/lib/auth";
 import { assertCanManage } from "@/lib/permissions";
 import { recordAuditLog } from "@/lib/audit-log";
+import { assertApplicantAccessible } from "@/lib/applicant-access";
 import type { CallStatus } from "@/generated/prisma/client";
 
 /** FR109: 応募者詳細画面から架電履歴(日時・結果・内容)を手動記録する(1学生に複数件登録可)。 */
@@ -12,6 +13,7 @@ export async function createCallLog(applicantId: string, formData: FormData) {
   const staff = await getCurrentStaff();
   if (!staff) throw new Error("ログインが必要です");
   assertCanManage(staff);
+  await assertApplicantAccessible(staff, applicantId);
 
   const calledAtRaw = String(formData.get("called_at") ?? "");
   const result = String(formData.get("result") ?? "").trim();
@@ -47,6 +49,7 @@ export async function updateApplicantCallStatus(applicantId: string, callStatus:
   const staff = await getCurrentStaff();
   if (!staff) throw new Error("ログインが必要です");
   assertCanManage(staff);
+  await assertApplicantAccessible(staff, applicantId);
 
   await prisma.applicant.update({
     where: { id: applicantId },

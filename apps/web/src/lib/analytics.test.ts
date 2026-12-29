@@ -1,6 +1,6 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Mock } from "vitest";
-import { mockDeep, type DeepMockProxy } from "vitest-mock-extended";
+import { mockDeep, mockReset, type DeepMockProxy } from "vitest-mock-extended";
 import type { PrismaClient } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import {
@@ -9,7 +9,8 @@ import {
   getQrCodeBreakdown,
   getSchoolBreakdown,
   getOfferAndAcceptanceSelections,
-  getAllApplicantsForExport,
+  countOfferAndAcceptanceSelections,
+  iterateApplicantsForExport,
 } from "./analytics";
 
 vi.mock("@/lib/prisma", () => ({
@@ -17,6 +18,35 @@ vi.mock("@/lib/prisma", () => ({
 }));
 
 const prismaMock = prisma as unknown as DeepMockProxy<PrismaClient>;
+
+beforeEach(() => {
+  mockReset(prismaMock);
+});
+
+/** groupBy は型が複雑なので、素の Mock として扱う。 */
+const selectionGroupBy = () => prismaMock.selection.groupBy as unknown as Mock;
+const sourceGroupBy = () => prismaMock.applicantSource.groupBy as unknown as Mock;
+
+/** 現在のステージ(order)ごとの人数を、DB が返す形(ステージの id ごとの件数 + ステージの order)でモックする。 */
+function mockStageCounts(countByOrder: Record<number, number>) {
+  const orders = Object.keys(countByOrder).map(Number);
+  selectionGroupBy().mockResolvedValue(
+    orders.map((order) => ({ current_stage_id: `stage-${order}`, _count: { _all: countByOrder[order] } }))
+  );
+  prismaMock.selectionStage.findMany.mockResolvedValue(
+    orders.map((order) => ({ id: `stage-${order}`, order })) as never
+  );
+}
+
+/** 流入元ごとの [全体の件数, 承諾の件数]。承諾の件数の問い合わせは where の AND で見分ける。 */
+function mockSourceCounts(key: "media_id" | "qr_code_id", counts: Record<string, [number, number]>) {
+  sourceGroupBy().mockImplementation(async (args: { where: { applicant: { AND?: unknown } } }) => {
+    const accepted = Boolean(args.where.applicant.AND);
+    return Object.entries(counts)
+      .map(([id, [all, ok]]) => ({ [key]: id, _count: { _all: accepted ? ok : all } }))
+      .filter((row) => row._count._all > 0);
+  });
+}
 
 describe("getFunnelData", () => {
   it("デフォルトフローが無ければ空配列を返す", async () => {
@@ -32,12 +62,7 @@ describe("getFunnelData", () => {
         { id: "s3", name: "1次面接", order: 3 },
       ],
     } as never);
-    prismaMock.selection.findMany.mockResolvedValue([
-      { current_stage: { order: 1 } },
-      { current_stage: { order: 1 } },
-      { current_stage: { order: 2 } },
-      { current_stage: { order: 3 } },
-    ] as never);
+    mockStageCounts({ 1: 2, 2: 1, 3: 1 });
 
     const result = await getFunnelData();
 
@@ -55,20 +80,43 @@ describe("getFunnelData", () => {
         { id: "s2", name: "書類選考", order: 2 },
       ],
     } as never);
-    prismaMock.selection.findMany.mockResolvedValue([] as never);
+    mockStageCounts({});
 
     const result = await getFunnelData();
+    expect(result.map((r) => r.count)).toEqual([0, 0]);
     expect(result[1].conversionFromPrev).toBeNull();
   });
-});
 
-function sourceWithStage(stageType: string | null) {
-  return {
-    applicant: {
-      selection: stageType ? { current_stage: { stage_type: stageType } } : null,
-    },
-  };
-}
+  it("フローにないステージ(別のフロー)の人も、order がそれ以上なら通過として数え、転換率は小数1桁に丸める", async () => {
+    prismaMock.selectionFlow.findFirst.mockResolvedValue({
+      stages: [
+        { id: "s1", name: "エントリー", order: 1 },
+        { id: "s3", name: "1次面接", order: 3 },
+      ],
+    } as never);
+    // order 5 はこのフローに無い。order 2 は 1次面接には届いていない
+    mockStageCounts({ 1: 1, 2: 1, 5: 1 });
+
+    const result = await getFunnelData();
+
+    expect(result).toEqual([
+      { stageId: "s1", stageName: "エントリー", count: 3, conversionFromPrev: null },
+      { stageId: "s3", stageName: "1次面接", count: 1, conversionFromPrev: 33.3 },
+    ]);
+  });
+
+  it("選考を全件読まず、現在のステージごとの件数を DB で数える", async () => {
+    prismaMock.selectionFlow.findFirst.mockResolvedValue({ stages: [] } as never);
+    mockStageCounts({ 1: 1 });
+
+    await getFunnelData();
+
+    expect(selectionGroupBy()).toHaveBeenCalledWith(
+      expect.objectContaining({ by: ["current_stage_id"], _count: { _all: true } })
+    );
+    expect(prismaMock.selection.findMany).not.toHaveBeenCalled();
+  });
+});
 
 describe("getMediaBreakdown", () => {
   it("媒体ごとの流入数・承諾率を集計する(流入0件の媒体も含み、ドリルダウン用にidも返す)", async () => {
@@ -76,13 +124,7 @@ describe("getMediaBreakdown", () => {
       { id: "m1", name: "マイナビ" },
       { id: "m2", name: "OfferBox" },
     ] as never);
-    prismaMock.applicantSource.findMany.mockResolvedValue([
-      { media_id: "m1", ...sourceWithStage("acceptance") },
-      { media_id: "m1", ...sourceWithStage("screening") },
-      { media_id: "m1", ...sourceWithStage(null) },
-      { media_id: "m1", ...sourceWithStage(null) },
-      { media_id: "m1", ...sourceWithStage(null) },
-    ] as never);
+    mockSourceCounts("media_id", { m1: [5, 1] });
 
     const result = await getMediaBreakdown();
 
@@ -91,6 +133,38 @@ describe("getMediaBreakdown", () => {
       { id: "m2", name: "OfferBox", count: 0, acceptanceRate: null },
     ]);
   });
+
+  it("承諾が1件も無い媒体の承諾率は 0(null ではない)", async () => {
+    prismaMock.media.findMany.mockResolvedValue([{ id: "m1", name: "マイナビ" }] as never);
+    mockSourceCounts("media_id", { m1: [3, 0] });
+
+    expect(await getMediaBreakdown()).toEqual([{ id: "m1", name: "マイナビ", count: 3, acceptanceRate: 0 }]);
+  });
+
+  it("承諾の件数は、同じ絞り込みに「現在のステージが承諾」を足して数える", async () => {
+    prismaMock.media.findMany.mockResolvedValue([] as never);
+    mockSourceCounts("media_id", {});
+    const from = new Date("2026-01-01T00:00:00Z");
+
+    await getMediaBreakdown({ positionType: "gino", from });
+
+    const applicant = {
+      OR: [{ position_type: "gino" }, { position_type: null }],
+      created_at: { gte: from },
+    };
+    expect(sourceGroupBy()).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { media_id: { not: null }, applicant } })
+    );
+    expect(sourceGroupBy()).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          media_id: { not: null },
+          applicant: { AND: [applicant, { selection: { current_stage: { stage_type: "acceptance" } } }] },
+        },
+      })
+    );
+    expect(prismaMock.applicantSource.findMany).not.toHaveBeenCalled();
+  });
 });
 
 describe("getQrCodeBreakdown", () => {
@@ -98,7 +172,7 @@ describe("getQrCodeBreakdown", () => {
     prismaMock.qRCode.findMany.mockResolvedValue([
       { id: "qr1", label: "説明会チラシ", scan_count: 10 },
     ] as never);
-    prismaMock.applicantSource.findMany.mockResolvedValue([] as never);
+    mockSourceCounts("qr_code_id", {});
 
     expect(await getQrCodeBreakdown()).toEqual([]);
   });
@@ -108,12 +182,7 @@ describe("getQrCodeBreakdown", () => {
       { id: "qr1", label: "説明会チラシ", scan_count: 10 },
       { id: "qr2", label: "求人サイト掲載", scan_count: 20 },
     ] as never);
-    prismaMock.applicantSource.findMany.mockResolvedValue([
-      { qr_code_id: "qr1", ...sourceWithStage("acceptance") },
-      { qr_code_id: "qr2", ...sourceWithStage("acceptance") },
-      { qr_code_id: "qr2", ...sourceWithStage(null) },
-      { qr_code_id: "qr2", ...sourceWithStage(null) },
-    ] as never);
+    mockSourceCounts("qr_code_id", { qr1: [1, 1], qr2: [3, 1] });
 
     const result = await getQrCodeBreakdown();
 
@@ -181,14 +250,71 @@ describe("getOfferAndAcceptanceSelections", () => {
   });
 });
 
+describe("内定者・承諾者一覧のページ送り", () => {
+  const argsOf = () => prismaMock.selection.findMany.mock.calls[0][0]!;
+  const CURSOR = "55555555-5555-4555-8555-555555555555";
+
+  it("page を渡せば 51 件を、登録の新しい順(同じ時刻は id の降順)で取る", async () => {
+    prismaMock.selection.findMany.mockResolvedValue([] as never);
+
+    await getOfferAndAcceptanceSelections({}, {});
+
+    expect(argsOf().take).toBe(51);
+    expect(argsOf()).not.toHaveProperty("cursor");
+    expect(argsOf().orderBy).toEqual([{ applicant: { created_at: "desc" } }, { id: "desc" }]);
+  });
+
+  it("cursor が今の条件で見られる行なら、その次から取る", async () => {
+    prismaMock.selection.findMany.mockResolvedValue([] as never);
+    prismaMock.selection.count.mockResolvedValue(1);
+
+    await getOfferAndAcceptanceSelections({ positionType: "gino" }, { cursor: CURSOR });
+
+    expect(prismaMock.selection.count).toHaveBeenCalledWith({
+      where: { AND: [argsOf().where, { id: CURSOR }] },
+    });
+    expect(argsOf()).toMatchObject({ cursor: { id: CURSOR }, skip: 1, take: 51 });
+  });
+
+  it("cursor が条件の範囲外なら、最初のページを取る", async () => {
+    prismaMock.selection.findMany.mockResolvedValue([] as never);
+    prismaMock.selection.count.mockResolvedValue(0);
+
+    await getOfferAndAcceptanceSelections({}, { cursor: CURSOR });
+
+    expect(argsOf()).not.toHaveProperty("cursor");
+    expect(argsOf().take).toBe(51);
+  });
+
+  it("page を渡さなければ(CSV の書き出し)上限を付けない", async () => {
+    prismaMock.selection.findMany.mockResolvedValue([] as never);
+
+    await getOfferAndAcceptanceSelections({});
+
+    expect(argsOf()).not.toHaveProperty("take");
+    expect(prismaMock.selection.count).not.toHaveBeenCalled();
+  });
+
+  it("人数は一覧と同じ条件(ステージ・職種区分・期間)で数える", async () => {
+    prismaMock.selection.findMany.mockResolvedValue([] as never);
+    prismaMock.selection.count.mockResolvedValue(120);
+    const filters = { positionType: "sogo" as const, to: new Date("2026-03-31T23:59:59Z") };
+
+    expect(await countOfferAndAcceptanceSelections(filters)).toBe(120);
+    await getOfferAndAcceptanceSelections(filters, {});
+
+    expect(prismaMock.selection.count).toHaveBeenCalledWith({ where: argsOf().where });
+  });
+});
+
 describe("FR095: 職種区分によるアクセス制限", () => {
   it("getFunnelDataは指定した職種区分でSelectionを絞り込む", async () => {
     prismaMock.selectionFlow.findFirst.mockResolvedValue({ stages: [] } as never);
-    prismaMock.selection.findMany.mockResolvedValue([] as never);
+    mockStageCounts({});
 
     await getFunnelData({ positionType: "gino" });
 
-    expect(prismaMock.selection.findMany).toHaveBeenCalledWith(
+    expect(selectionGroupBy()).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { applicant: { OR: [{ position_type: "gino" }, { position_type: null }] } },
       })
@@ -197,11 +323,11 @@ describe("FR095: 職種区分によるアクセス制限", () => {
 
   it("getMediaBreakdownは指定した職種区分でApplicantSourceを絞り込む", async () => {
     prismaMock.media.findMany.mockResolvedValue([] as never);
-    prismaMock.applicantSource.findMany.mockResolvedValue([] as never);
+    mockSourceCounts("media_id", {});
 
     await getMediaBreakdown({ positionType: "sogo" });
 
-    expect(prismaMock.applicantSource.findMany).toHaveBeenCalledWith(
+    expect(sourceGroupBy()).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {
           media_id: { not: null },
@@ -226,23 +352,23 @@ describe("FR095: 職種区分によるアクセス制限", () => {
     );
   });
 
-  it("getAllApplicantsForExportは指定した職種区分でApplicantを絞り込む", async () => {
+  it("iterateApplicantsForExportは指定した職種区分でApplicantを絞り込む", async () => {
     prismaMock.applicant.findMany.mockResolvedValue([] as never);
 
-    await getAllApplicantsForExport("sogo");
+    await iterateApplicantsForExport("sogo").next();
 
     expect(prismaMock.applicant.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { OR: [{ position_type: "sogo" }, { position_type: null }] },
+        where: { AND: [{ OR: [{ position_type: "sogo" }, { position_type: null }] }] },
       })
     );
   });
 
   it("職種区分未指定(null)ならどの関数も絞り込み無し({})になる", async () => {
     prismaMock.applicant.findMany.mockResolvedValue([] as never);
-    await getAllApplicantsForExport();
+    await iterateApplicantsForExport().next();
     expect(prismaMock.applicant.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({ where: {} })
+      expect.objectContaining({ where: { AND: [{}] } })
     );
   });
 });
@@ -250,13 +376,13 @@ describe("FR095: 職種区分によるアクセス制限", () => {
 describe("FR103: 集計期間による絞り込み", () => {
   it("getFunnelDataはfrom/toを応募者のcreated_atの範囲条件に変換する", async () => {
     prismaMock.selectionFlow.findFirst.mockResolvedValue({ stages: [] } as never);
-    prismaMock.selection.findMany.mockResolvedValue([] as never);
+    mockStageCounts({});
     const from = new Date("2026-01-01T00:00:00Z");
     const to = new Date("2026-03-31T23:59:59Z");
 
     await getFunnelData({ from, to });
 
-    expect(prismaMock.selection.findMany).toHaveBeenCalledWith(
+    expect(selectionGroupBy()).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { applicant: { created_at: { gte: from, lte: to } } },
       })
@@ -265,12 +391,12 @@ describe("FR103: 集計期間による絞り込み", () => {
 
   it("fromのみ指定すればgteのみになる", async () => {
     prismaMock.selectionFlow.findFirst.mockResolvedValue({ stages: [] } as never);
-    prismaMock.selection.findMany.mockResolvedValue([] as never);
+    mockStageCounts({});
     const from = new Date("2026-01-01T00:00:00Z");
 
     await getFunnelData({ from });
 
-    expect(prismaMock.selection.findMany).toHaveBeenCalledWith(
+    expect(selectionGroupBy()).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { applicant: { created_at: { gte: from } } },
       })
@@ -294,13 +420,83 @@ describe("FR103: 集計期間による絞り込み", () => {
     );
   });
 
-  it("getAllApplicantsForExportは集計期間を考慮しない(全件対象のエクスポートのため)", async () => {
+  it("iterateApplicantsForExportは集計期間を考慮しない(全件対象のエクスポートのため)", async () => {
     prismaMock.applicant.findMany.mockResolvedValue([] as never);
-    await getAllApplicantsForExport("gino");
+    await iterateApplicantsForExport("gino").next();
     expect(prismaMock.applicant.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { OR: [{ position_type: "gino" }, { position_type: null }] },
+        where: { AND: [{ OR: [{ position_type: "gino" }, { position_type: null }] }] },
       })
     );
+  });
+});
+
+describe("iterateApplicantsForExport の分割読み", () => {
+  // 新しい順（i が大きいほど古い）
+  const createdAt = (i: number) => new Date(Date.UTC(2026, 0, 1) - i * 1000);
+  const applicants = (from: number, count: number) =>
+    Array.from({ length: count }, (_, i) => ({ id: `a${from + i}`, created_at: createdAt(from + i) }));
+  /** 直前の塊の最後の行より古い行、の条件 */
+  const olderThan = (i: number) => ({
+    AND: [{}, { OR: [{ created_at: { lt: createdAt(i) } }, { created_at: createdAt(i), id: { lt: `a${i}` } }] }],
+  });
+
+  /** 返す塊を順にモックして、全部読み切る */
+  async function collect(batches: { id: string }[][], batchSize: number) {
+    for (const batch of batches) prismaMock.applicant.findMany.mockResolvedValueOnce(batch as never);
+    const yielded: string[][] = [];
+    for await (const batch of iterateApplicantsForExport(null, batchSize)) yielded.push(batch.map((a) => a.id));
+    return yielded;
+  }
+
+  const argsOf = (call: number) => prismaMock.applicant.findMany.mock.calls[call][0]!;
+
+  it("0件なら1回だけ読み、何も返さない", async () => {
+    expect(await collect([[]], 3)).toEqual([]);
+    expect(prismaMock.applicant.findMany).toHaveBeenCalledTimes(1);
+  });
+
+  it("batchSize 未満なら1回で終わる", async () => {
+    expect(await collect([applicants(0, 2)], 3)).toEqual([["a0", "a1"]]);
+    expect(prismaMock.applicant.findMany).toHaveBeenCalledTimes(1);
+  });
+
+  it("端数があれば、前の塊の最後の行より古い行を続けて読み、短い塊で終わる", async () => {
+    expect(await collect([applicants(0, 3), applicants(3, 3), applicants(6, 1)], 3)).toEqual([
+      ["a0", "a1", "a2"],
+      ["a3", "a4", "a5"],
+      ["a6"],
+    ]);
+    expect(prismaMock.applicant.findMany).toHaveBeenCalledTimes(3);
+    expect(argsOf(0)).toMatchObject({ take: 3, orderBy: [{ created_at: "desc" }, { id: "desc" }] });
+    expect(argsOf(0)).not.toHaveProperty("cursor");
+    expect(argsOf(0).where).toEqual({ AND: [{}] });
+    // cursor の行に頼らない（書き出し中にその行が消されても続きが欠けないように）
+    expect(argsOf(1)).not.toHaveProperty("cursor");
+    expect(argsOf(1)).toMatchObject({ take: 3, where: olderThan(2) });
+    expect(argsOf(2)).toMatchObject({ take: 3, where: olderThan(5) });
+  });
+
+  it("ちょうど batchSize の倍数なら、空の読み取りで終わり、空の塊は返さない", async () => {
+    expect(await collect([applicants(0, 3), applicants(3, 3), []], 3)).toEqual([
+      ["a0", "a1", "a2"],
+      ["a3", "a4", "a5"],
+    ]);
+    expect(prismaMock.applicant.findMany).toHaveBeenCalledTimes(3);
+  });
+
+  it("指定しなければ1,000件ずつ読む", async () => {
+    prismaMock.applicant.findMany.mockResolvedValue([] as never);
+    await iterateApplicantsForExport().next();
+    expect(argsOf(0)).toMatchObject({ take: 1000 });
+  });
+
+  it("途中の読み取りの失敗は、呼び出し側に例外で伝わる", async () => {
+    prismaMock.applicant.findMany
+      .mockResolvedValueOnce(applicants(0, 2) as never)
+      .mockRejectedValueOnce(new Error("db down"));
+    const batches = iterateApplicantsForExport(null, 2);
+    await batches.next();
+    await expect(batches.next()).rejects.toThrow("db down");
   });
 });

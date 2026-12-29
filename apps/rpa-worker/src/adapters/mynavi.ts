@@ -33,6 +33,12 @@ export const mynaviAdapter: MediaAdapter = {
       });
     });
 
+    // 一覧の見出しが無いときは、画面を取得できていない。0 件の成功にせず失敗にする（静かな失敗を防ぐ）
+    const hasHeader = await page.evaluate(() =>
+      Array.from(document.querySelectorAll('thead th')).some((th) => th.textContent!.replace(/\s+/g, '').trim() === '氏名応募者管理ID')
+    );
+    if (!hasHeader) throw new Error('応募者一覧の表が見つかりませんでした');
+
     return records.map((r) => {
       const combined = r['氏名応募者管理ID'] || '';
       const idMatch = combined.match(/[A-Za-z0-9]{6,}/);

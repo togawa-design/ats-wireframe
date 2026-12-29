@@ -1,9 +1,10 @@
 import { test, expect } from "@playwright/test";
+import { dragCardToStage } from "./drag";
 
 test("カンバンでカードをドラッグするとステージが変わる", async ({ page }) => {
   const lastName = "E2E";
-  const firstName = `カンバン${Date.now()}`;
-  const email = `e2e-kanban-${Date.now()}@example.com`;
+  const firstName = `カンバン${Date.now()}-${test.info().repeatEachIndex}`;
+  const email = `e2e-kanban-${Date.now()}-${test.info().repeatEachIndex}@example.com`;
 
   await page.goto("/applicants");
   await page.getByLabel("姓").fill(lastName);
@@ -20,22 +21,7 @@ test("カンバンでカードをドラッグするとステージが変わる",
   await expect(card).toBeVisible();
 
   const targetColumn = page.locator('[data-stage-name="書類選考"]');
-  const sourceBox = await card.boundingBox();
-  const targetBox = await targetColumn.boundingBox();
-  if (!sourceBox || !targetBox) throw new Error("ドラッグ元/先の座標が取得できませんでした");
-
-  // dnd-kitのPointerSensor(activationConstraint distance:5)はある程度の段階的な
-  // pointermoveが無いとドラッグ開始と認識しないため、dragTo()ではなく
-  // mouse操作を複数ステップに分けて手動でシミュレートする。
-  await page.mouse.move(sourceBox.x + sourceBox.width / 2, sourceBox.y + sourceBox.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(sourceBox.x + sourceBox.width / 2 + 20, sourceBox.y + sourceBox.height / 2, {
-    steps: 5,
-  });
-  await page.mouse.move(targetBox.x + targetBox.width / 2, targetBox.y + targetBox.height / 2, {
-    steps: 10,
-  });
-  await page.mouse.up();
+  await dragCardToStage(page, `${lastName} ${firstName}`, "書類選考");
 
   await expect(targetColumn.getByText(`${lastName} ${firstName}`)).toBeVisible({ timeout: 10000 });
 });

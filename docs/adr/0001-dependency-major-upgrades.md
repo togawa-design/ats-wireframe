@@ -187,7 +187,7 @@ Node の版を変える必要はありません。間接の依存すべての en
 |---|---|---|
 | 1 | #107 | Java 25 を入れ、lint・単体テスト・build・E2E（全部）が通った。npm audit は high 5 → 4、moderate 14 → 11。本番のコードの間接依存（google-auth-library 11.2.0 → 11.4.1 など）も範囲内で上がるのを受け入れた。apps/web を初めてデプロイするときに、ログインと書類の保存・ダウンロードを確かめる |
 | 2 | #108 | rpa-worker の npm audit は 5 → 0。build・テストが通った。Cloud Build でイメージを作り、中で Chromium の起動と、新しいライブラリが Secret Manager に届くことを確かめた（値には触れない）。ほかの本番の依存が使う間接の依存の版は変わらない。実際のシークレットの読み取りは、デプロイ後に媒体の監視を動かすときに確かめる |
-| 3 | この PR | 下の「3 の実装で決めたこと」 |
+| 3 | #109 | 下の「3 の実装で決めたこと」 |
 
 ### 3 の実装で決めたこと
 
@@ -207,7 +207,7 @@ Node の版を変える必要はありません。間接の依存すべての en
 
 - 本番の接続文字列の形（Cloud SQL への接続のしかた・TLS）が adapter で使えるか。apps/web を本番に初めて出すときに確かめる。そのとき次も決める
   - 接続数の上限（`connection_limit` × インスタンス数の上限が、rpa-worker と合わせて DB の上限を超えないこと）
-  - DB 側で暗号化を必須にするか（kanshi に依頼）
+  - DB 側の TLS の設定（kanshi と決める）
   - デプロイでは `npm ci` で lockfile どおりに入れる（overrides の版を固定するため）
   - 本番イメージに Prisma の CLI 一式が入る（`@prisma/client` が `prisma` を peer 依存にしているため）。Next.js の standalone 出力などで、実行に要らないものを含めない構成にするか
 - `prisma migrate deploy` は Prisma の別のエンジンで接続するので、TLS の扱いがアプリと違う。migrate が通っても、アプリが安全につながる確認にはならない

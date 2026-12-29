@@ -21,6 +21,18 @@ export default defineConfig({
   projects: [
     {
       name: "authenticated",
+      testIgnore: "**/invalid-session.spec.ts",
+      use: {
+        ...devices["Desktop Chrome"],
+        storageState: AUTH_STATE_PATH,
+      },
+    },
+    {
+      // 多くのページをまとめて取得するテスト。ほかのテスト（特にカンバンのドラッグ）と同時に動くと
+      // サーバーが遅れて、ドラッグが不発になるため、ほかが全部終わってから流す
+      name: "after-all",
+      testMatch: "**/invalid-session.spec.ts",
+      dependencies: ["authenticated"],
       use: {
         ...devices["Desktop Chrome"],
         storageState: AUTH_STATE_PATH,

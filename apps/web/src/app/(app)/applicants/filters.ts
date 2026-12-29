@@ -1,3 +1,4 @@
+import { toSearchTerm } from "@/lib/search-term";
 import type { ApplicantType, CallStatus, PositionType, Prisma } from "@/generated/prisma/client";
 
 export type ApplicantFilters = {
@@ -47,13 +48,10 @@ export function parseApplicantFilters(searchParams: RawSearchParams): ApplicantF
 export function buildApplicantWhere(filters: ApplicantFilters): Prisma.ApplicantWhereInput {
   const where: Prisma.ApplicantWhereInput = {};
 
-  if (filters.q) {
-    where.OR = [
-      { last_name: { contains: filters.q, mode: "insensitive" } },
-      { first_name: { contains: filters.q, mode: "insensitive" } },
-      { last_name_kana: { contains: filters.q, mode: "insensitive" } },
-      { first_name_kana: { contains: filters.q, mode: "insensitive" } },
-    ];
+  // 氏名・カナの 4 項目のどれかに含まれる（メールは探さない）。検索専用の列で pg_bigm の索引を使う（ADR-0002）
+  const term = filters.q ? toSearchTerm(filters.q) : undefined;
+  if (term) {
+    where.search_name = { contains: term };
   }
   if (filters.schoolId) {
     where.school_id = filters.schoolId;

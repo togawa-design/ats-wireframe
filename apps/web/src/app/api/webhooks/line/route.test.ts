@@ -3,7 +3,7 @@ import { mockDeep, type DeepMockProxy } from "vitest-mock-extended";
 import type { PrismaClient } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import { verifyLineSignature, fetchLineMessageContent } from "@/lib/line/client";
-import { uploadLineMessageImage } from "@/lib/firebase/storage";
+import { uploadInboundLineImage } from "@/lib/firebase/storage";
 import { POST } from "./route";
 
 vi.mock("@/lib/prisma", () => ({
@@ -14,7 +14,7 @@ vi.mock("@/lib/line/client", () => ({
   fetchLineMessageContent: vi.fn(),
 }));
 vi.mock("@/lib/firebase/storage", () => ({
-  uploadLineMessageImage: vi.fn(),
+  uploadInboundLineImage: vi.fn(),
 }));
 
 const prismaMock = prisma as unknown as DeepMockProxy<PrismaClient>;
@@ -89,7 +89,7 @@ describe("POST /api/webhooks/line", () => {
       buffer: Buffer.from([1, 2, 3]),
       contentType: "image/jpeg",
     });
-    vi.mocked(uploadLineMessageImage).mockResolvedValue("https://storage.example.com/a.jpg");
+    vi.mocked(uploadInboundLineImage).mockResolvedValue("https://storage.example.com/a.jpg");
 
     const res = await POST(
       makeRequest({
@@ -106,7 +106,7 @@ describe("POST /api/webhooks/line", () => {
 
     expect(res.status).toBe(200);
     expect(fetchLineMessageContent).toHaveBeenCalledWith("msg-1");
-    expect(uploadLineMessageImage).toHaveBeenCalledWith(
+    expect(uploadInboundLineImage).toHaveBeenCalledWith(
       "applicant-1",
       Buffer.from([1, 2, 3]),
       "image/jpeg"

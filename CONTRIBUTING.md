@@ -2,22 +2,23 @@
 
 ## ブランチ構成
 
-- `main` — 本番相当。pushすると Firebase App Hosting が本番環境へ自動デプロイする想定。
-- `develop` — 統合ブランチ。featureブランチの合流先。それ自体に紐づくデプロイ環境は今はない(Git上の統合ブランチとしてのみ使う)。
-- `feature/xxx` — 作業ブランチ。`develop` から切る。1作業・1ブランチ。
+- `main` — 公開用。設計ドキュメント（ルートの HTML）は main から GitHub Pages に出る。main に入れても、アプリ（apps/web・apps/rpa-worker）は自動でデプロイされない（GitHub Actions も Cloud Build のトリガーも無い）。本番へのデプロイは、小川さんの承認を得て手で行う。
+- `develop` — 統合ブランチ。作業ブランチの合流先。それ自体に紐づくデプロイ環境は今はない(Git上の統合ブランチとしてのみ使う)。消さない。
+- 作業ブランチ — `develop` から切る。1作業・1ブランチ。
 
 ```
-feature/xxx ──PR(squash)──▶ develop ──PR(squash)──▶ main
+作業ブランチ ──PR(squash)──▶ develop ──PR(merge commit)──▶ main
 ```
 
 ## マージ方式
 
-- `feature/xxx` → `develop`: **Squash merge**。1機能・1作業 = main/develop上の1コミットになるようにする。作業中の細かい「修正」「コメント追加」などの実装途中コミットは残さない。
-- `develop` → `main`: **develop側の変更をまとめてSquash merge**。リリースのたびにmainへは1コミットが積まれる。
+- 作業ブランチ → `develop`: **Squash merge**。1機能・1作業 = develop 上の1コミットになるようにする。作業中の細かい「修正」「コメント追加」などの実装途中コミットは残さない。マージしたら作業ブランチは消す。
+- `develop` → `main`: **Merge commit**（`gh pr merge --merge`）。squash にすると main にだけ別のコミットができ、develop と main の履歴がずれて、次の develop → main で衝突しやすくなるため。develop の各コミットはすでに作業ごとに 1 つにまとまっている。
+- どの PR も、push・PR の前に `reviewer` のレビュー済みの印が要る（フックで止まる。develop → main も同じ）。
 
 ## ブランチ名
 
-`feature/` 以下は英語の短いスラッグで良い(例: `feature/web-app-step0-step1`, `feature/design-review-fixes`)。コミットメッセージは従来通り日本語の自由記述でよい(Conventional Commitsのような形式は強制しない)。
+種類を表す接頭辞（`feature/`・`fix/`・`chore/`・`docs/` など）のあとに、英語の短いスラッグを付ける(例: `feature/web-app-step0-step1`, `chore/prisma-7`, `docs/adr-dependency-majors`)。コミットメッセージは従来通り日本語の自由記述でよい(Conventional Commitsのような形式は強制しない)。
 
 ## 完了の定義との関係
 

@@ -1,6 +1,7 @@
 import "server-only";
 import { cache } from "react";
 import { cookies } from "next/headers";
+import { redirect } from "next/navigation";
 import { verifySessionCookie, SESSION_COOKIE_NAME } from "@/lib/firebase/admin";
 import { prisma } from "@/lib/prisma";
 import { logAuthFailed } from "@/lib/security-log";
@@ -40,3 +41,14 @@ export const getCurrentStaff = cache(async () => {
   }
   return staff;
 });
+
+/**
+ * スタッフ用のページの先頭で呼ぶ。ログインしていなければ /login へ移す。
+ * レイアウトでも確かめているが、Next.js はレイアウトとページを並行して描画するため、
+ * レイアウトの redirect だけではページの中身が応答に載ることがある。各ページでも必ず確かめる。
+ */
+export async function requireStaff() {
+  const staff = await getCurrentStaff();
+  if (!staff) redirect("/login");
+  return staff;
+}

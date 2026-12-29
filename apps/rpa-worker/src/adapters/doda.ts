@@ -23,11 +23,14 @@ export const dodaAdapter: MediaAdapter = {
     await page.waitForTimeout(500);
     await page.click('text=doda求人情報サービス', { timeout: 5000 }).catch(() => {});
 
+    // 応答が来ない・形が違うときは、0 件の成功にせず失敗にする（静かな失敗を防ぐ）。
+    // 例外の文には画面の文字（氏名など）を入れない。
     const response = await responsePromise;
-    if (!response) return [];
+    if (!response) throw new Error('応募者一覧の応答が届きませんでした');
 
-    const json = await response.json();
-    const list = json?.data?.applicantManagementListDisplay || [];
+    const json = await response.json().catch(() => null);
+    const list = json?.data?.applicantManagementListDisplay;
+    if (!Array.isArray(list)) throw new Error('応募者一覧の応答の形が想定と違います');
 
     return list.map((r: any) => ({
       key: String(r.applyNumber),

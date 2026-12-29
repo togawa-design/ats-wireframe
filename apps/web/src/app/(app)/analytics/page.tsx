@@ -13,8 +13,10 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { getCurrentStaff } from "@/lib/auth";
-import { canViewAnalytics, restrictedPositionType } from "@/lib/permissions";
+import { pageHref, parseCursor, splitPage } from "@/lib/pagination";
+import { PageNav } from "@/components/page-nav";
+import { requireStaff } from "@/lib/auth";
+import { canExport, canViewAnalytics, restrictedPositionType } from "@/lib/permissions";
 import { logPermissionDenied } from "@/lib/security-log";
 import {
   getFunnelData,
@@ -22,12 +24,13 @@ import {
   getQrCodeBreakdown,
   getSchoolBreakdown,
   getOfferAndAcceptanceSelections,
+  countOfferAndAcceptanceSelections,
   parseFromDate,
   parseToDate,
 } from "@/lib/analytics";
 
 export default async function AnalyticsPage({ searchParams }: PageProps<"/analytics">) {
-  const staff = await getCurrentStaff();
+  const staff = await requireStaff();
   if (!staff || !canViewAnalytics(staff)) {
     if (staff) await logPermissionDenied({ staffId: staff.id, permission: "view_analytics", targetType: "/analytics" });
     redirect("/");
@@ -38,16 +41,20 @@ export default async function AnalyticsPage({ searchParams }: PageProps<"/analyt
   const fromRaw = typeof params.from === "string" ? params.from : undefined;
   const toRaw = typeof params.to === "string" ? params.to : undefined;
   const filters = { positionType, from: parseFromDate(fromRaw), to: parseToDate(toRaw) };
+  const cursor = parseCursor(params);
 
-  const [funnel, mediaBreakdown, qrCodeBreakdown, schoolBreakdown, offerSelections] =
+  const [funnel, mediaBreakdown, qrCodeBreakdown, schoolBreakdown, offerRows, offerTotal] =
     await Promise.all([
       getFunnelData(filters),
       getMediaBreakdown(filters),
       getQrCodeBreakdown(filters),
       getSchoolBreakdown(filters),
-      getOfferAndAcceptanceSelections(filters),
+      // 画面は 50 名ずつのページ送り（FR052）。CSV は全員
+      getOfferAndAcceptanceSelections(filters, { cursor }),
+      countOfferAndAcceptanceSelections(filters),
     ]);
 
+  const { items: offerSelections, nextCursor } = splitPage(offerRows);
   const maxFunnelCount = Math.max(1, ...funnel.map((f) => f.count));
   const maxMediaCount = Math.max(1, ...mediaBreakdown.map((m) => m.count));
 
@@ -68,9 +75,11 @@ export default async function AnalyticsPage({ searchParams }: PageProps<"/analyt
             基本的な選考ファネル・流入経路の可視化です(FR050-053)。各数値から学生一覧へドリルダウンできます(FR102)。
           </p>
         </div>
-        <Button asChild variant="outline" size="sm">
-          <a href="/api/export/applicants">全応募者CSVエクスポート</a>
-        </Button>
+        {canExport(staff) && (
+          <Button asChild variant="outline" size="sm">
+            <a href="/api/export/applicants">全応募者CSVエクスポート</a>
+          </Button>
+        )}
       </div>
 
       <Card className="border-border">
@@ -212,9 +221,11 @@ export default async function AnalyticsPage({ searchParams }: PageProps<"/analyt
       <Card className="border-border">
         <CardHeader className="flex flex-row items-center justify-between">
           <CardTitle className="text-sm">内定者・承諾者一覧</CardTitle>
-          <Button asChild variant="outline" size="sm">
-            <a href={offersExportHref}>CSVエクスポート</a>
-          </Button>
+          {canExport(staff) && (
+            <Button asChild variant="outline" size="sm">
+              <a href={offersExportHref}>CSVエクスポート</a>
+            </Button>
+          )}
         </CardHeader>
         <CardContent className="p-0">
           <Table>
@@ -230,7 +241,7 @@ export default async function AnalyticsPage({ searchParams }: PageProps<"/analyt
               {offerSelections.length === 0 && (
                 <TableRow>
                   <TableCell colSpan={4} className="text-center text-muted-foreground">
-                    内定・内定承諾段階の応募者はいません
+                    {cursor ? "このページに表示する内定者・承諾者はありません。「最初へ」から開き直してください" : "内定・内定承諾段階の応募者はいません"}
                   </TableCell>
                 </TableRow>
               )}
@@ -257,6 +268,14 @@ export default async function AnalyticsPage({ searchParams }: PageProps<"/analyt
               ))}
             </TableBody>
           </Table>
+          <PageNav
+            total={offerTotal}
+            shown={offerSelections.length}
+            isFirstPage={!cursor}
+            firstHref={pageHref("/analytics", params, null)}
+            nextHref={nextCursor ? pageHref("/analytics", params, nextCursor) : null}
+            unit="名"
+          />
         </CardContent>
       </Card>
     </div>

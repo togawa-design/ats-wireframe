@@ -478,7 +478,7 @@
               <tr><td style="font-weight:600;"><code>selection_result</code></td><td>pending / passed / failed / withdrawn / offer_declined</td></tr>
               <tr><td style="font-weight:600;"><code>slot_type</code></td><td>interview / briefing / other</td></tr>
               <tr><td style="font-weight:600;"><code>media_sync_type</code></td><td>api / csv</td></tr>
-              <tr><td style="font-weight:600;"><code>audit_action</code></td><td>login / logout / export / status_change / offer / acceptance / line_send / edit_applicant / document_export</td></tr>
+              <tr><td style="font-weight:600;"><code>audit_action</code></td><td>login / logout / export / status_change / offer / acceptance / line_send / edit_applicant / document_export / delete_applicant / business_hours_change（2026-12-29 追加）</td></tr>
               <tr><td style="font-weight:600;"><code>position_type</code></td><td>sogo（総合職） / gino（技能職）</td></tr>
               <tr><td style="font-weight:600;"><code>staff_position_access</code></td><td>sogo / gino / both（両職種担当）</td></tr>
               <tr><td style="font-weight:600;"><code>evaluation_item_type</code> <span class="badge badge-new">NEW</span></td><td>score5（5段階） / score10（10段階） / text（自由記述） / checkbox（チェック）</td></tr>
@@ -567,6 +567,32 @@
           <tr><td><code>session_staff_idx</code></td><td>staff_id, logged_out_at</td><td>BTREE</td><td>アクティブセッション一覧取得</td></tr>
         </tbody>
       </table>
+    </div>
+
+    <!-- BusinessHours -->
+    <div class="section group-a">
+      <div class="tbl-header">
+        <div class="tbl-icon">🕘</div>
+        <div>
+          <div class="tbl-name">BusinessHours <span class="badge badge-new">NEW</span></div>
+          <div class="tbl-jp">業務時間の設定（1 行だけ。2026-12-29 追加）</div>
+        </div>
+        <div class="tbl-count">6 columns</div>
+      </div>
+      <table>
+        <thead>
+          <tr><th class="col-col">カラム名</th><th class="col-type">型</th><th class="col-null">NULL</th><th class="col-default">デフォルト</th><th>制約・説明</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>id</code></td><td>SMALLINT</td><td>NO</td><td>1</td><td><span class="badge badge-pk">PK</span> 常に 1</td></tr>
+          <tr><td><code>weekdays</code></td><td>SMALLINT[]</td><td>—</td><td>—</td><td>業務日の曜日（0=日 1=月 … 6=土）</td></tr>
+          <tr><td><code>start_minute</code></td><td>SMALLINT</td><td>NO</td><td>—</td><td>開始（0 時からの分。日本時間）。7:00 以上</td></tr>
+          <tr><td><code>end_minute</code></td><td>SMALLINT</td><td>NO</td><td>—</td><td>終了（0 時からの分。この時刻は含まない）。22:00 以下で、開始より後</td></tr>
+          <tr><td><code>updated_by</code></td><td>UUID</td><td>YES</td><td>NULL</td><td>最後に変更した担当者（Staff.id）。変更の履歴は AuditLog（business_hours_change）</td></tr>
+          <tr><td><code>updated_at</code></td><td>TIMESTAMP</td><td>NO</td><td>—</td><td>更新日時</td></tr>
+        </tbody>
+      </table>
+      <div class="info-box" style="margin-top:12px;">管理者が画面で変える。行が無いときは平日 9〜19 時とみなす。業務時間外の <code>export</code>・<code>delete_applicant</code> の検知に使う（security.html の異常検知）。</div>
     </div>
 
     <!-- AuditLog -->
@@ -676,13 +702,15 @@
           <tr><td><code>memo</code></td><td>TEXT</td><td>YES</td><td>NULL</td><td><span class="badge badge-new">NEW</span> 担当者メモ（自由記述）</td></tr>
           <tr><td><code>document_deadline</code></td><td>DATE</td><td>YES</td><td>NULL</td><td><span class="badge badge-new">NEW</span> 書類提出期限。期限超過時に一覧上で警告表示（FR107）</td></tr>
           <tr><td><code>offer_acceptance_deadline</code></td><td>DATE</td><td>YES</td><td>NULL</td><td><span class="badge badge-new">NEW</span> 内定承諾期限。期限超過時に一覧上で警告表示（FR107）</td></tr>
-          <tr><td><code>resume_url</code></td><td>VARCHAR(500)</td><td>YES</td><td>NULL</td><td><span class="badge badge-new">NEW</span> 履歴書 Firebase Storage URL。NULL = 未提出（FR111 自動リマインド対象判定に使用）</td></tr>
+          <tr><td><code>resume_url</code></td><td>VARCHAR(500)</td><td>YES</td><td>NULL</td><td><span class="badge badge-new">NEW</span> 履歴書の Firebase Storage のオブジェクトのパス（非公開で保存。公開 URL ではない。画面には権限を確かめる経路から渡す。2026-12-26 変更）。NULL = 未提出（FR111 自動リマインド対象判定に使用）</td></tr>
           <tr><td><code>call_status</code></td><td>call_status</td><td>NO</td><td>'none'</td><td><span class="badge badge-enum">ENUM</span> <span class="badge badge-new">NEW</span> none / callback_needed / no_answer。担当者が手動更新する要架電フラグ（FR110）</td></tr>
           <tr><td><code>hire_type</code></td><td>hire_type</td><td>NO</td><td>'new_grad'</td><td><span class="badge badge-enum">ENUM</span> <span class="badge badge-new">NEW</span> new_grad（新卒）/ mid_career（中途）。mid_career の場合 LINE 機能を非表示（FR115）</td></tr>
           <tr><td><code>sf_contact_id</code></td><td>VARCHAR(20)</td><td>YES</td><td>NULL</td><td>Salesforce Contact ID（18桁）。SF連携後に設定</td></tr>
           <tr><td><code>sf_employment_cache</code></td><td>JSONB</td><td>YES</td><td>NULL</td><td>SF側の採用状況キャッシュ（30分TTL）</td></tr>
           <tr><td><code>created_at</code></td><td>TIMESTAMP</td><td>NO</td><td>CURRENT_TIMESTAMP</td><td></td></tr>
           <tr><td><code>updated_at</code></td><td>TIMESTAMP</td><td>NO</td><td>CURRENT_TIMESTAMP</td><td>更新トリガーで自動更新</td></tr>
+          <tr><td><code>search_name</code></td><td>TEXT</td><td>NO</td><td>''</td><td><span class="badge badge-new">NEW</span> 検索専用。姓・名・姓カナ・名カナを改行でつないで小文字にした値。トリガー <code>applicant_search_columns</code> が登録・更新のたびに入れる。画面・API・CSV に出さない（ADR-0002）</td></tr>
+          <tr><td><code>search_email</code></td><td>TEXT</td><td>NO</td><td>''</td><td><span class="badge badge-new">NEW</span> 検索専用。メールを小文字にした値。同じトリガーが入れる（ADR-0002）</td></tr>
         </tbody>
       </table>
       <table class="idx-table" style="margin-top:12px;">
@@ -692,6 +720,8 @@
           <tr><td><code>applicant_line_idx</code></td><td>line_user_id</td><td>UNIQUE（PARTIAL NOT NULL）</td><td>LINE user_id による逆引き</td></tr>
           <tr><td><code>applicant_sf_idx</code></td><td>sf_contact_id</td><td>BTREE</td><td>SF同期時の高速ルックアップ</td></tr>
           <tr><td><code>applicant_created_idx</code></td><td>created_at DESC</td><td>BTREE</td><td>最近のエントリー一覧</td></tr>
+          <tr><td><code>applicant_search_name_bigm_idx</code></td><td>search_name</td><td>GIN（gin_bigm_ops、拡張 pg_bigm）</td><td>応募者一覧のキーワード・面接の候補検索の部分一致（ADR-0002）</td></tr>
+          <tr><td><code>applicant_search_email_bigm_idx</code></td><td>search_email</td><td>GIN（gin_bigm_ops、拡張 pg_bigm）</td><td>面接の候補検索のメールの部分一致（ADR-0002）</td></tr>
         </tbody>
       </table>
     </div>
@@ -829,9 +859,9 @@
           <thead><tr><th class="col-col">カラム名</th><th class="col-type">型</th><th class="col-null">NULL</th><th>制約・説明</th></tr></thead>
           <tbody>
             <tr><td><code>token</code></td><td>VARCHAR(64)</td><td>NO</td><td><span class="badge badge-pk">PK</span> URLセーフなランダム文字列</td></tr>
-            <tr><td><code>applicant_id</code></td><td>UUID</td><td>NO</td><td><span class="badge badge-fk">FK</span> → <span class="fk-ref">Applicant.id</span></td></tr>
+            <tr><td><code>applicant_id</code></td><td>UUID</td><td>NO</td><td><span class="badge badge-fk">FK</span> → <span class="fk-ref">Applicant.id</span> ON DELETE CASCADE（応募者を削除したらトークンも消す。2026-12-28 変更）</td></tr>
             <tr><td><code>expires_at</code></td><td>TIMESTAMP</td><td>NO</td><td>発行から24時間後</td></tr>
-            <tr><td><code>used_at</code></td><td>TIMESTAMP</td><td>YES</td><td>NULL。LINEアカウント連携完了時に設定</td></tr>
+            <tr><td><code>used_at</code></td><td>TIMESTAMP</td><td>YES</td><td>NULL。LINEアカウント連携完了時に設定。リンクを発行し直したとき・同じ応募者の別のトークンで連携したときにも設定する（未使用のリンクを失効させる。2026-12-26 変更）</td></tr>
             <tr><td><code>created_at</code></td><td>TIMESTAMP</td><td>NO</td><td><span class="badge badge-new">NEW</span> DEFAULT CURRENT_TIMESTAMP。トークン発行日時</td></tr>
           </tbody>
         </table>
@@ -942,6 +972,7 @@
           <tr><td><code>current_stage_id</code></td><td>UUID</td><td>NO</td><td>—</td><td><span class="badge badge-fk">FK</span> → <span class="fk-ref">SelectionStage.id</span> 現在のステージ</td></tr>
           <tr><td><code>result</code></td><td>selection_result</td><td>NO</td><td>'pending'</td><td><span class="badge badge-enum">ENUM</span> pending / passed / failed / withdrawn / offer_declined</td></tr>
           <tr><td><code>assigned_to</code></td><td>UUID</td><td>YES</td><td>NULL</td><td><span class="badge badge-fk">FK</span> → <span class="fk-ref">Staff.id</span> 担当採用者</td></tr>
+          <tr><td><code>created_at</code></td><td>TIMESTAMP</td><td>NO</td><td>CURRENT_TIMESTAMP</td><td><span class="badge badge-new">NEW</span> 選考の一覧・カンバンを新しい順に並べるため（既存の行は応募者の登録日時で埋めた）</td></tr>
         </tbody>
       </table>
       <table class="idx-table" style="margin-top:12px;">
@@ -949,6 +980,8 @@
         <tbody>
           <tr><td><code>selection_stage_idx</code></td><td>current_stage_id</td><td>BTREE</td><td>ステージ別カンバン表示</td></tr>
           <tr><td><code>selection_result_idx</code></td><td>result</td><td>BTREE</td><td>内定者・承諾者の絞り込み</td></tr>
+          <tr><td><code>selection_created_idx</code></td><td>created_at DESC, id DESC</td><td>BTREE</td><td>選考のリストを新しい順に 50 件ずつ</td></tr>
+          <tr><td><code>selection_stage_created_idx</code></td><td>current_stage_id, created_at DESC, id DESC</td><td>BTREE</td><td>カンバンの列・ステージで絞ったリストを新しい順に</td></tr>
         </tbody>
       </table>
     </div>
@@ -1327,7 +1360,7 @@
           <tr><td><code>direction</code></td><td>ENUM</td><td>NO</td><td>—</td><td>inbound（応募者→ATS）/ outbound（ATS→応募者）</td></tr>
           <tr><td><code>message_type</code></td><td>ENUM</td><td>NO</td><td>'text'</td><td>text / image / <strong>file</strong> / sticker / template / flex（<span class="badge badge-new">NEW</span> fileを追加。PDF等のファイル送受信対応）</td></tr>
           <tr><td><code>content</code></td><td>TEXT</td><td>YES</td><td>NULL</td><td>メッセージ本文。画像・スタンプはメディアURL等を格納</td></tr>
-          <tr><td><code>file_url</code></td><td>VARCHAR(500)</td><td>YES</td><td>NULL</td><td><span class="badge badge-new">NEW</span> Firebase Storage URL（message_type=file の場合に使用）</td></tr>
+          <tr><td><code>file_url</code></td><td>VARCHAR(500)</td><td>YES</td><td>NULL</td><td><span class="badge badge-new">NEW</span> ファイル・画像の場所（message_type=file / image の場合に使用）。届いた画像は Firebase Storage のオブジェクトのパス（非公開）。送った画像は、LINE が取りに来るアプリの URL（推測できない乱数の名前）。2026-12-26 変更</td></tr>
           <tr><td><code>file_name</code></td><td>VARCHAR(200)</td><td>YES</td><td>NULL</td><td><span class="badge badge-new">NEW</span> 元ファイル名（例: "resume_yamada.pdf"）</td></tr>
           <tr><td><code>is_read</code></td><td>BOOLEAN</td><td>NO</td><td>false</td><td>スタッフによる既読フラグ（inboundのみ有効）</td></tr>
           <tr><td><code>sent_at</code></td><td>TIMESTAMP</td><td>NO</td><td>CURRENT_TIMESTAMP</td><td>メッセージ送受信日時</td></tr>

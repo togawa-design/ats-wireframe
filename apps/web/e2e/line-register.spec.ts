@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 
 // 実際のLINEログイン(LIFF)はPlaywrightから操作できないため、LIFF側が行うはずの
-// 「プロフィール取得→/api/line/registerへPOST」をこのテストが肩代わりして検証する。
+// 「ID トークンの取得→/api/line/registerへPOST」をこのテストが肩代わりして検証する。
 // それ以外(トークン発行・画面表示)は実際のUIを通して検証する。
 test("登録リンクを発行し、紐付けAPIを呼ぶと連携済み表示になる", async ({ page, request }) => {
   const lastName = "E2E";
@@ -26,7 +26,8 @@ test("登録リンクを発行し、紐付けAPIを呼ぶと連携済み表示�
   expect(token).toBeTruthy();
 
   const registerRes = await request.post("/api/line/register", {
-    data: { token, lineUserId: `Ue2e${Date.now()}` },
+    headers: { Authorization: `Bearer e2e:Ue2e${Date.now()}` },
+    data: { token },
   });
   expect(registerRes.ok()).toBeTruthy();
 

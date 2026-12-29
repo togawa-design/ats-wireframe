@@ -79,3 +79,26 @@ test('失敗の応答の本文は状態と詳細を返す', () => {
   const body = responseBodyFor(result({ status: 'error', detail: 'storageState がありません' }));
   assert.deepEqual(body, { status: 'error', detail: 'storageState がありません', newCount: 0, totalCount: 0 });
 });
+
+test('0 件が続いて ok に戻したときは 200 のまま、ログは WARNING で理由を出す', () => {
+  const result: WatchResult = {
+    status: 'ok',
+    warning: true,
+    detail: '0 件が 3 回以上続いたため、本当の 0 件とみなしました（前回は 2 件）',
+    newCount: 0,
+    totalCount: 0,
+    newRecords: [],
+  };
+  assert.equal(httpStatusFor(result.status), 200);
+  const entry = logEntryFor('fake', result);
+  assert.equal(entry.severity, 'WARNING');
+  assert.equal(entry.event, 'rpa.watch.succeeded');
+  assert.equal(entry.detail, result.detail);
+  assert.equal(entry.totalCount, 0);
+});
+
+test('warning の無い成功のログには detail を出さない（INFO のまま）', () => {
+  const entry = logEntryFor('fake', { status: 'ok', detail: '初回実行（ベースライン保存）', newCount: 0, totalCount: 0, newRecords: [] });
+  assert.equal(entry.severity, 'INFO');
+  assert.equal(entry.detail, undefined);
+});

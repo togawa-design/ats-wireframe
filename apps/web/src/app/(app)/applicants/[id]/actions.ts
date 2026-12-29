@@ -5,7 +5,9 @@ import { prisma } from "@/lib/prisma";
 import { getCurrentStaff } from "@/lib/auth";
 import { assertCanManage } from "@/lib/permissions";
 import { uploadApplicantFile } from "@/lib/firebase/storage";
+import { matchesSignature } from "@/lib/file-signature";
 import { recordAuditLog } from "@/lib/audit-log";
+import { assertApplicantAccessible } from "@/lib/applicant-access";
 
 const MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024;
 const ALLOWED_CONTENT_TYPES: Record<"resume" | "photo", string[]> = {
@@ -18,6 +20,7 @@ export async function uploadApplicantDocument(applicantId: string, formData: For
   const staff = await getCurrentStaff();
   if (!staff) throw new Error("ログインが必要です");
   assertCanManage(staff);
+  await assertApplicantAccessible(staff, applicantId);
 
   const kind = String(formData.get("kind") ?? "");
   const file = formData.get("file");
@@ -32,6 +35,9 @@ export async function uploadApplicantDocument(applicantId: string, formData: For
     throw new Error("ファイルサイズは5MB以下にしてください");
   }
   if (!ALLOWED_CONTENT_TYPES[kind].includes(file.type)) {
+    throw new Error(kind === "resume" ? "PDFファイルを選択してください" : "JPG画像を選択してください");
+  }
+  if (!(await matchesSignature(file, kind === "resume" ? "pdf" : "jpeg"))) {
     throw new Error(kind === "resume" ? "PDFファイルを選択してください" : "JPG画像を選択してください");
   }
 

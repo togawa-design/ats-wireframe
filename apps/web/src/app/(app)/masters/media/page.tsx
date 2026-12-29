@@ -14,12 +14,12 @@ import {
 } from "@/components/ui/table";
 import { createMedia, deleteMedia } from "./actions";
 import { DeleteButton } from "@/components/delete-button";
-import { getCurrentStaff } from "@/lib/auth";
+import { requireStaff } from "@/lib/auth";
 import { canManage } from "@/lib/permissions";
 
 export default async function MediaPage() {
-  const staff = await getCurrentStaff();
-  const canEdit = staff ? canManage(staff) : false;
+  const staff = await requireStaff();
+  const canEdit = canManage(staff);
 
   const mediaList = await prisma.media.findMany({ orderBy: { name: "asc" } });
 

@@ -15,6 +15,8 @@ import {
 } from "@/components/ui/table";
 import { createApplicant, deleteApplicant, issueLineRegistrationToken } from "./actions";
 import { parseApplicantFilters, buildApplicantWhere } from "./filters";
+import { cursorArgs, pageHref, parseCursor, splitPage } from "@/lib/pagination";
+import { PageNav } from "@/components/page-nav";
 import {
   APPLICANT_COLUMNS,
   DEFAULT_APPLICANT_COLUMN_ORDER,
@@ -24,9 +26,14 @@ import {
 import { ColumnSettingsForm } from "./column-settings-form";
 import { DeleteButton } from "@/components/delete-button";
 import { headers } from "next/headers";
-import { getCurrentStaff } from "@/lib/auth";
-import { canManage, isRestrictedToOwnApplicants, restrictedPositionType } from "@/lib/permissions";
-import type { Prisma } from "@/generated/prisma/client";
+import { requireStaff } from "@/lib/auth";
+import {
+  canAccessPositionType,
+  canManage,
+  isRestrictedToOwnApplicants,
+  restrictedPositionType,
+} from "@/lib/permissions";
+import type { PositionType, Prisma } from "@/generated/prisma/client";
 
 const APPLICANT_TYPE_LABELS: Record<string, string> = {
   new_grad: "新卒",
@@ -52,12 +59,14 @@ const CALL_STATUS_LABELS: Record<string, string> = {
 const COLUMN_LABEL_BY_KEY = new Map(APPLICANT_COLUMNS.map((c) => [c.key, c.label]));
 
 export default async function ApplicantsPage({ searchParams }: PageProps<"/applicants">) {
-  const staff = await getCurrentStaff();
-  const canEdit = staff ? canManage(staff) : false;
-  const restrictToOwn = staff ? isRestrictedToOwnApplicants(staff) : false;
-  const positionType = staff ? restrictedPositionType(staff) : null;
+  const staff = await requireStaff();
+  const canEdit = canManage(staff);
+  const restrictToOwn = isRestrictedToOwnApplicants(staff);
+  const positionType = restrictedPositionType(staff);
 
-  const filters = parseApplicantFilters(await searchParams);
+  const rawSearchParams = await searchParams;
+  const filters = parseApplicantFilters(rawSearchParams);
+  const requestedCursor = parseCursor(rawSearchParams);
   const conditions: Prisma.ApplicantWhereInput[] = [buildApplicantWhere(filters)];
   if (restrictToOwn) conditions.push({ selection: { assigned_to: staff!.id } });
   // FR095: 職種区分によるアクセス制限(未設定の応募者は全員が閲覧可能)。
@@ -65,9 +74,15 @@ export default async function ApplicantsPage({ searchParams }: PageProps<"/appli
     conditions.push({ OR: [{ position_type: positionType }, { position_type: null }] });
   }
   const where: Prisma.ApplicantWhereInput = conditions.length > 1 ? { AND: conditions } : conditions[0];
+  // カーソルは、今の条件で見られる行のものだけを使う（範囲外の id を起点にしない）
+  const cursor =
+    requestedCursor && (await prisma.applicant.count({ where: { AND: [where, { id: requestedCursor }] } }))
+      ? requestedCursor
+      : undefined;
 
-  const [applicants, schools, tags, mediaList, defaultFlow, headersList, columnPreference] =
+  const [applicantRows, total, schools, tags, mediaList, defaultFlow, headersList, columnPreference] =
     await Promise.all([
+      // 一度に出すのは 50 件まで（全件を読むと件数が増えたときに開けなくなる）。続きはカーソルで開く
       prisma.applicant.findMany({
         where,
         include: {
@@ -76,8 +91,10 @@ export default async function ApplicantsPage({ searchParams }: PageProps<"/appli
           line_tokens: { orderBy: { created_at: "desc" }, take: 1 },
           selection: { include: { current_stage: true } },
         },
-        orderBy: { created_at: "desc" },
+        orderBy: [{ created_at: "desc" }, { id: "desc" }],
+        ...cursorArgs(cursor),
       }),
+      prisma.applicant.count({ where }),
       prisma.school.findMany({ orderBy: { name: "asc" } }),
       prisma.tag.findMany({ orderBy: { name: "asc" } }),
       prisma.media.findMany({ orderBy: { name: "asc" } }),
@@ -86,8 +103,9 @@ export default async function ApplicantsPage({ searchParams }: PageProps<"/appli
         include: { stages: { orderBy: { order: "asc" } } },
       }),
       headers(),
-      staff ? prisma.staffColumnPreference.findUnique({ where: { staff_id: staff.id } }) : null,
+      prisma.staffColumnPreference.findUnique({ where: { staff_id: staff.id } }),
     ]);
+  const { items: applicants, nextCursor } = splitPage(applicantRows);
   const stages = defaultFlow?.stages ?? [];
   // FR099: 担当者ごとの表示列・並び順の設定(未設定なら既定の並び順ですべて表示)。
   const columnOrder: ApplicantColumnKey[] = columnPreference
@@ -161,7 +179,8 @@ export default async function ApplicantsPage({ searchParams }: PageProps<"/appli
                 const latestToken = applicant.line_tokens[0];
                 const isActive =
                   latestToken && !latestToken.used_at && latestToken.expires_at > new Date();
-                if (isActive) {
+                // 登録リンクは応募者本人に渡すもの。発行できる人（管理者・採用担当）にだけ見せる
+                if (isActive && canEdit) {
                   const url = `${origin}/line/register?token=${latestToken.token}`;
                   return (
                     <code
@@ -442,11 +461,14 @@ export default async function ApplicantsPage({ searchParams }: PageProps<"/appli
                   className="h-9 w-28 rounded-md border border-input bg-transparent px-3 text-sm"
                 >
                   <option value="">(未設定)</option>
-                  {Object.entries(POSITION_TYPE_LABELS).map(([value, label]) => (
-                    <option key={value} value={value}>
-                      {label}
-                    </option>
-                  ))}
+                  {/* 自分が扱えない職種区分は選べないようにする（選んで送ると登録は断られる。FR095） */}
+                  {Object.entries(POSITION_TYPE_LABELS)
+                    .filter(([value]) => canAccessPositionType(staff, value as PositionType))
+                    .map(([value, label]) => (
+                      <option key={value} value={value}>
+                        {label}
+                      </option>
+                    ))}
                 </select>
               </div>
             </div>
@@ -490,7 +512,7 @@ export default async function ApplicantsPage({ searchParams }: PageProps<"/appli
                     colSpan={1 + columnOrder.length + (canEdit ? 1 : 0)}
                     className="text-center text-muted-foreground"
                   >
-                    応募者がまだ登録されていません
+                    {cursor ? "このページに表示する応募者はありません。「最初へ」から開き直してください" : total === 0 && !hasFilters(filters) ? "応募者がまだ登録されていません" : "条件に合う応募者はいません"}
                   </TableCell>
                 </TableRow>
               )}
@@ -515,8 +537,19 @@ export default async function ApplicantsPage({ searchParams }: PageProps<"/appli
               ))}
             </TableBody>
           </Table>
+          <PageNav
+            total={total}
+            shown={applicants.length}
+            isFirstPage={!cursor}
+            firstHref={pageHref("/applicants", rawSearchParams, null)}
+            nextHref={nextCursor ? pageHref("/applicants", rawSearchParams, nextCursor) : null}
+          />
         </CardContent>
       </Card>
     </div>
   );
+}
+
+function hasFilters(filters: ReturnType<typeof parseApplicantFilters>): boolean {
+  return Object.entries(filters).some(([, v]) => (Array.isArray(v) ? v.length > 0 : Boolean(v)));
 }

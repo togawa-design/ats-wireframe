@@ -10,14 +10,14 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { getCurrentStaff } from "@/lib/auth";
+import { requireStaff } from "@/lib/auth";
 import { canManage } from "@/lib/permissions";
 import { RICH_MENU_LAYOUTS } from "@/lib/line/rich-menu-layouts";
 import { CreateRichMenuForm } from "./create-form";
 
 export default async function RichMenusPage() {
-  const staff = await getCurrentStaff();
-  const canEdit = staff ? canManage(staff) : false;
+  const staff = await requireStaff();
+  const canEdit = canManage(staff);
 
   const richMenus = await prisma.richMenu.findMany({
     include: { _count: { select: { rules: true } } },

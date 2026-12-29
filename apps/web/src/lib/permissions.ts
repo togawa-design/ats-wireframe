@@ -60,6 +60,14 @@ export function canAccessPositionType(staff: Staff, positionType: PositionType |
   return positionType === null || positionType === restricted;
 }
 
+/**
+ * CSV などで応募者のデータを書き出せるか(管理者・採用担当のみ)。
+ * security.html: 閲覧のみはデータ変更・エクスポート・LINE送信すべて不可。
+ */
+export function canExport(staff: Staff): boolean {
+  return staff.role === "admin" || staff.role === "recruiter";
+}
+
 /** 分析・レポート画面を閲覧できるか(管理者・採用担当・閲覧のみ。面接官は対象外)。 */
 export function canViewAnalytics(staff: Staff): boolean {
   return staff.role !== "interviewer";

@@ -1,6 +1,7 @@
 "use client";
 
 import { Suspense, useState } from "react";
+import { safeNextPath } from "@/lib/safe-next";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -34,7 +35,7 @@ function LoginForm() {
         const body = await res.json().catch(() => ({}));
         throw new Error(body.error ?? "ログインに失敗しました");
       }
-      const next = searchParams.get("next") ?? "/";
+      const next = safeNextPath(searchParams.get("next"));
       router.push(next);
       router.refresh();
     } catch (e) {
