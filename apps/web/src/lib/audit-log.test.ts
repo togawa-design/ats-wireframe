@@ -3,7 +3,7 @@ import { mockDeep, type DeepMockProxy } from "vitest-mock-extended";
 import type { PrismaClient } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import { logSecurityEvent } from "@/lib/security-log";
-import { recordAuditLog } from "./audit-log";
+import { auditLogData, logAuditEvent, recordAuditLog } from "./audit-log";
 
 vi.mock("@/lib/prisma", () => ({
   prisma: mockDeep<PrismaClient>(),
@@ -96,6 +96,46 @@ describe("recordAuditLog", () => {
       staffId: "staff-1",
       targetType: "Applicant",
       targetId: undefined,
+    });
+  });
+});
+
+describe("auditLogData / logAuditEvent（ほかの更新と同じトランザクションで書くとき）", () => {
+  it("auditLogData は DB に書かずに 1 行分の中身を返す", async () => {
+    await mockHeaders("203.0.113.9");
+    prismaMock.auditLog.create.mockClear();
+
+    const data = await auditLogData({
+      staffId: "staff-1",
+      action: "delete_applicant",
+      targetType: "Applicant",
+      targetId: "applicant-1",
+    });
+
+    expect(data).toEqual({
+      staff_id: "staff-1",
+      action: "delete_applicant",
+      target_type: "Applicant",
+      target_id: "applicant-1",
+      before_value: undefined,
+      after_value: undefined,
+      ip_address: "203.0.113.9",
+    });
+    expect(prismaMock.auditLog.create).not.toHaveBeenCalled();
+  });
+
+  it("delete_applicant は構造化ログの applicant.deleted になる", async () => {
+    vi.mocked(logSecurityEvent).mockClear();
+
+    await logAuditEvent({ staffId: "staff-1", action: "delete_applicant", targetType: "Applicant", targetId: "applicant-1" });
+
+    expect(logSecurityEvent).toHaveBeenCalledWith({
+      event: "applicant.deleted",
+      result: "success",
+      message: "監査ログ: delete_applicant",
+      staffId: "staff-1",
+      targetType: "Applicant",
+      targetId: "applicant-1",
     });
   });
 });

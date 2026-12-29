@@ -64,6 +64,12 @@ test("登録リンクを発行した応募者を削除でき、その応募者�
   for (const path of others) expect(await exists(path), path).toBe(true);
   await expect(page.getByRole("link", { name: `削除確認 kept${run}`, exact: true })).toBeVisible();
 
+  // 削除は監査ログにも残る（security.html の delete_applicant。氏名は残さず id だけ）
+  await page.goto("/masters/audit-logs");
+  const auditRow = page.getByRole("row").filter({ hasText: `Applicant (${targetId})` });
+  await expect(auditRow).toContainText("応募者の削除");
+  await expect(auditRow).not.toContainText(`target${run}`);
+
   // 発行したリンクも使えなくなる
   const res = await request.post("/api/line/register", {
     headers: { Authorization: `Bearer e2e:Udelete${run}` },

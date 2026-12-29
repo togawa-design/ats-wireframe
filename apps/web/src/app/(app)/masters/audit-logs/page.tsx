@@ -24,6 +24,7 @@ const ACTION_LABELS: Record<string, string> = {
   line_send: "LINE一斉送信",
   edit_applicant: "応募者情報編集",
   document_export: "書類出力",
+  delete_applicant: "応募者の削除",
 };
 
 export default async function AuditLogsPage() {

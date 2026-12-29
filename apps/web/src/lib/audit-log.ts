@@ -15,35 +15,35 @@ const EVENT_BY_ACTION: Record<AuditAction, SecurityEvent> = {
   acceptance: "selection.accepted",
   line_send: "line.sent",
   edit_applicant: "applicant.edited",
+  delete_applicant: "applicant.deleted",
 };
 
-/**
- * FR088: 重要操作を監査ログ(AuditLog)に記録する。INSERT ONLYで削除・更新は行わない。
- * あわせて同じ事象を構造化ログ（event 付き）にも出す（監視ルール §3.2。before/after の値は出さない）。
- */
-export async function recordAuditLog(params: {
+type AuditLogParams = {
   staffId: string;
   action: AuditAction;
   targetType?: string;
   targetId?: string;
   beforeValue?: Prisma.InputJsonValue;
   afterValue?: Prisma.InputJsonValue;
-}) {
+};
+
+/** AuditLog の 1 行の中身を作る。ほかの更新と同じトランザクションで書くときに使う。 */
+export async function auditLogData(params: AuditLogParams): Promise<Prisma.AuditLogUncheckedCreateInput> {
   const headersList = await headers();
   const ipAddress = headersList.get("x-forwarded-for")?.split(",")[0]?.trim() ?? "unknown";
+  return {
+    staff_id: params.staffId,
+    action: params.action,
+    target_type: params.targetType,
+    target_id: params.targetId,
+    before_value: params.beforeValue,
+    after_value: params.afterValue,
+    ip_address: ipAddress,
+  };
+}
 
-  await prisma.auditLog.create({
-    data: {
-      staff_id: params.staffId,
-      action: params.action,
-      target_type: params.targetType,
-      target_id: params.targetId,
-      before_value: params.beforeValue,
-      after_value: params.afterValue,
-      ip_address: ipAddress,
-    },
-  });
-
+/** AuditLog に書いたのと同じ事象を、構造化ログにも出す（before/after の値は出さない）。 */
+export async function logAuditEvent(params: AuditLogParams): Promise<void> {
   await logSecurityEvent({
     event: EVENT_BY_ACTION[params.action],
     result: "success",
@@ -52,4 +52,13 @@ export async function recordAuditLog(params: {
     targetType: params.targetType,
     targetId: params.targetId,
   });
+}
+
+/**
+ * FR088: 重要操作を監査ログ(AuditLog)に記録する。INSERT ONLYで削除・更新は行わない。
+ * あわせて同じ事象を構造化ログ（event 付き）にも出す（監視ルール §3.2。before/after の値は出さない）。
+ */
+export async function recordAuditLog(params: AuditLogParams) {
+  await prisma.auditLog.create({ data: await auditLogData(params) });
+  await logAuditEvent(params);
 }

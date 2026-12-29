@@ -44,6 +44,7 @@ enum AuditAction {
   line_send
   edit_applicant
   document_export
+  delete_applicant
 
   @@map("audit_action")
 }
