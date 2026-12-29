@@ -45,7 +45,7 @@ export default async function AuditLogsPage() {
       <div>
         <h1 className="text-lg font-bold text-foreground">監査ログ(FR088)</h1>
         <p className="text-sm text-muted-foreground">
-          重要操作(ログイン/ログアウト・データエクスポート・選考ステータス変更・内定/承諾・LINE一斉送信・応募者情報編集)の記録です。管理者のみ閲覧できます。直近100件を表示します。
+          重要操作(ログイン/ログアウト・データエクスポート・選考ステータス変更・内定/承諾・LINE一斉送信・応募者情報編集・書類出力・応募者の削除)の記録です。管理者のみ閲覧できます。直近100件を表示します。
         </p>
       </div>
 
