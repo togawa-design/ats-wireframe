@@ -306,7 +306,7 @@ test("別の職種区分の採用担当は、架電の記録・登録リンク�
   );
 });
 
-test("面接官は、担当の応募者だけが見え、自分の面接だけを記録できる", async ({ page }) => {
+test("面接官は、担当の応募者だけが見え、自分の面接だけを記録できる", async ({ page, context }) => {
   const { unset } = seeded.applicants;
   // 担当ではない応募者（管理者が作る）
   await open(page, "/applicants");
@@ -320,7 +320,15 @@ test("面接官は、担当の応募者だけが見え、自分の面接だけ�
 
   const own = await contexts.interviewer.newPage();
   await own.goto("/interviews");
-  await expect(own.getByLabel("応募者").locator("option")).toHaveText(["選択してください", unset.name]);
+  await own.waitForLoadState("networkidle");
+  const unsetLabel = `${unset.name}（e2e-update-unset-${run}@example.com）`;
+  const otherLabel = `更新権限 ${otherName}（e2e-update-other-${run}@example.com）`;
+  // 担当の応募者だけが候補に出る（同じ姓で探しても、担当外は出ない）
+  await own.getByLabel("応募者を探す").fill("更新権限");
+  await expect(own.getByLabel("候補から選ぶ").locator("option")).toHaveText([
+    "選択してください",
+    unsetLabel,
+  ]);
   await expect(own.getByLabel("面接官").locator("option")).toHaveText([
     "選択してください",
     `interviewer${run}`,
@@ -329,16 +337,34 @@ test("面接官は、担当の応募者だけが見え、自分の面接だけ�
 
   // 管理者の画面の要求（面接官は管理者自身）を控え、面接官が送る
   await open(page, "/interviews");
-  await page.getByLabel("応募者").selectOption({ label: unset.name });
+  const query = page.getByLabel("応募者を探す");
+  const candidate = page.getByLabel("候補から選ぶ");
+  const search = await capture(page, () => query.fill(otherName));
+  // 探す操作を直接呼んでも、閲覧のみ・担当でない面接官には候補が返らない
+  expect(await (await send(context, search)).text()).toContain(otherLabel);
+  for (const [other, expected] of [
+    [contexts.viewer, "面接を記録する権限がありません"],
+    [contexts.interviewer, '"candidates":[]'],
+  ] as const) {
+    const res = await send(other, search);
+    expect(res.status()).toBe(200);
+    const body = await res.text();
+    expect(body).toContain(expected);
+    expect(body).not.toContain(`e2e-update-other-${run}`);
+  }
+
+  await open(page, "/interviews");
+  await query.fill(otherName);
+  await expect(candidate.locator("option")).toHaveText(["選択してください", otherLabel]);
+  const otherSelectionId = await candidate.locator("option", { hasText: otherName }).getAttribute("value");
+  await query.fill(`unset${run}`);
+  await expect(candidate.locator("option")).toHaveText(["選択してください", unsetLabel]);
+  await candidate.selectOption({ label: unsetLabel });
   await page.getByLabel("面接官").selectOption({ label: "E2Eテストスタッフ" });
   await page.getByLabel("面接日時").fill("2027-01-15T10:00");
   const create = await capture(page, () =>
     page.getByRole("button", { name: "登録", exact: true }).click()
   );
-  const otherSelectionId = await page
-    .getByLabel("応募者")
-    .locator("option", { hasText: otherName })
-    .getAttribute("value");
 
   // 担当外の選考に差し替えると拒否される
   const forged = replaceBody(create, unset.selectionId, otherSelectionId!);

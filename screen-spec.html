@@ -491,6 +491,7 @@
         </tbody>
       </table>
       <div class="info-box" style="margin-top:10px;"><strong>列カスタマイズ（FR099）:</strong> 表示列はスタッフごとに <span class="db-ref">StaffColumnPreference</span> に保存。デフォルト列セットをシステムが提供し、列の表示・非表示・並び順をユーザーが変更可。設定はログインユーザーにのみ適用。</div>
+      <div class="info-box" style="margin-top:10px;"><strong>ページ送り:</strong> 一覧は 50 件ずつ表示（新しい順）。表の下に「全 N 件（このページに M 件）」と「最初へ」「次へ」を出す。絞り込み・キーワードの条件はページを送っても残る。見られない応募者や存在しない位置を指定された場合は最初のページを出す。</div>
 
       <div class="cat-header" style="margin-top:16px;">フィルタ条件</div>
       <table>
@@ -994,7 +995,7 @@
             </tr>
             <tr>
               <td><span class="btn-pill btn-secondary">面接追加</span></td>
-              <td>面接登録モーダル</td>
+              <td>面接登録モーダル。面接記録の画面から登録するときは、応募者を全件の選択肢から選ばず、「応募者を探す」に氏名・カナ・メールの一部を入れて候補（最大 20 件、見られる応募者だけ）から選ぶ。面接記録の一覧も 50 件ずつのページ送り</td>
               <td><span class="api-pill">POST /api/interviews</span></td>
               <td></td>
             </tr>
@@ -2131,6 +2132,7 @@
             </tr>
           </tbody>
         </table>
+        <div class="info-box" style="margin-top:10px;"><strong>内定者・承諾者の一覧:</strong> 50 名ずつのページ送り（「全 N 名（このページに M 名）」「最初へ」「次へ」）。集計期間の条件は残る。CSV の書き出しは全件。</div>
       </div>
       <div class="section">
         <div class="spec-header">

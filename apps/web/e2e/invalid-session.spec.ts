@@ -42,6 +42,18 @@ test("無効なセッション Cookie では、スタッフ用のページに応
   await page.waitForURL(/\/masters\/surveys\/.+/);
   const surveyPath = new URL(page.url()).pathname;
 
+  // 面接の画面にも目印が出るように、面接記録を 1 件作る（応募者の選択欄は、探すまで候補を出さない）
+  await page.goto("/interviews");
+  await page.waitForLoadState("networkidle");
+  await page.getByLabel("応募者を探す").fill(marker);
+  const candidate = page.getByLabel("候補から選ぶ");
+  await expect(candidate.locator("option")).toHaveText(["選択してください", `E2E ${marker}（${email}）`]);
+  await candidate.selectOption({ label: `E2E ${marker}（${email}）` });
+  await page.getByLabel("面接官").selectOption({ label: "E2Eテストスタッフ" });
+  await page.getByLabel("面接日時").fill("2027-01-15T10:00");
+  await page.getByRole("button", { name: "登録", exact: true }).click();
+  await expect(page.getByRole("row").filter({ hasText: marker })).toBeVisible();
+
   // [パス, ログインしていればそのページの本文に出る文]
   const pages: [string, string][] = [
     ["/", "エントリー"],

@@ -1,6 +1,7 @@
 import "server-only";
 import { prisma } from "@/lib/prisma";
 import type { Prisma, PositionType } from "@/generated/prisma/client";
+import { cursorArgs } from "@/lib/pagination";
 
 /** FR095(職種区分)・FR103(集計期間)の絞り込み条件。 */
 export type AnalyticsFilters = {
@@ -56,84 +57,84 @@ export async function getFunnelData(filters: AnalyticsFilters = {}) {
   });
   if (!flow) return [];
 
-  const selections = await prisma.selection.findMany({
+  // 件数は DB で現在のステージごとに数える（選考を全件読んでメモリで数えない）
+  const grouped = await prisma.selection.groupBy({
+    by: ["current_stage_id"],
     where: { applicant: applicantWhere(filters) },
-    select: { current_stage: { select: { order: true } } },
+    _count: { _all: true },
   });
+  const stageOrders = await prisma.selectionStage.findMany({
+    where: { id: { in: grouped.map((g) => g.current_stage_id) } },
+    select: { id: true, order: true },
+  });
+  const orderById = new Map(stageOrders.map((s) => [s.id, s.order]));
+  const countByOrder = grouped.map((g) => ({ order: orderById.get(g.current_stage_id) ?? -1, count: g._count._all }));
+  const reached = (order: number) =>
+    countByOrder.filter((c) => c.order >= order).reduce((sum, c) => sum + c.count, 0);
 
   return flow.stages.map((stage, index) => {
-    const count = selections.filter((s) => s.current_stage.order >= stage.order).length;
-    const prevCount =
-      index === 0
-        ? null
-        : selections.filter((s) => s.current_stage.order >= flow.stages[index - 1].order).length;
+    const count = reached(stage.order);
+    const prevCount = index === 0 ? null : reached(flow.stages[index - 1].order);
     const conversionFromPrev =
       prevCount === null || prevCount === 0 ? null : Math.round((count / prevCount) * 1000) / 10;
     return { stageId: stage.id, stageName: stage.name, count, conversionFromPrev };
   });
 }
 
-/** 流入元(媒体・QRコード)ごとの流入数・承諾率(FR042)を集計するヘルパー。 */
-function summarizeAcceptance(
-  currentStages: ({ stage_type: string } | null)[]
-): { count: number; acceptanceRate: number | null } {
-  const count = currentStages.length;
+/** 流入数と承諾数から、流入数・承諾率(FR042)を作るヘルパー。 */
+function summarizeAcceptance(count: number, accepted: number): { count: number; acceptanceRate: number | null } {
   if (count === 0) return { count: 0, acceptanceRate: null };
-  const accepted = currentStages.filter((stage) => stage?.stage_type === "acceptance").length;
   return { count, acceptanceRate: Math.round((accepted / count) * 1000) / 10 };
+}
+
+/** 現在のステージが承諾の応募者 */
+const ACCEPTED: Prisma.ApplicantWhereInput = { selection: { current_stage: { stage_type: "acceptance" } } };
+
+/** 流入元(媒体・QRコード)ごとに、流入数と承諾数を DB で数える。 */
+async function countSourcesBy(key: "media_id" | "qr_code_id", filters: AnalyticsFilters) {
+  const where = { [key]: { not: null }, applicant: applicantWhere(filters) } as Prisma.ApplicantSourceWhereInput;
+  const acceptedWhere = {
+    [key]: { not: null },
+    applicant: { AND: [applicantWhere(filters), ACCEPTED] },
+  } as Prisma.ApplicantSourceWhereInput;
+  const [all, accepted] = await Promise.all([
+    prisma.applicantSource.groupBy({ by: [key], where, _count: { _all: true } }),
+    prisma.applicantSource.groupBy({ by: [key], where: acceptedWhere, _count: { _all: true } }),
+  ]);
+  const toMap = (rows: typeof all) =>
+    new Map(rows.map((r) => [(r as Record<string, unknown>)[key] as string, r._count._all]));
+  return { all: toMap(all), accepted: toMap(accepted) };
 }
 
 /** FR051/FR102/FR042: 媒体別の流入数・承諾率(ドリルダウン用にmedia_idも返す)。 */
 export async function getMediaBreakdown(filters: AnalyticsFilters = {}) {
-  const [mediaList, sources] = await Promise.all([
+  const [mediaList, counts] = await Promise.all([
     prisma.media.findMany({ orderBy: { name: "asc" } }),
-    prisma.applicantSource.findMany({
-      where: { media_id: { not: null }, applicant: applicantWhere(filters) },
-      select: {
-        media_id: true,
-        applicant: { select: { selection: { select: { current_stage: true } } } },
-      },
-    }),
+    countSourcesBy("media_id", filters),
   ]);
 
-  const byMedia = new Map<string, ({ stage_type: string } | null)[]>();
-  for (const source of sources) {
-    const mediaId = source.media_id as string;
-    const list = byMedia.get(mediaId) ?? [];
-    list.push(source.applicant.selection?.current_stage ?? null);
-    byMedia.set(mediaId, list);
-  }
-
   return mediaList.map((media) => {
-    const { count, acceptanceRate } = summarizeAcceptance(byMedia.get(media.id) ?? []);
+    const { count, acceptanceRate } = summarizeAcceptance(
+      counts.all.get(media.id) ?? 0,
+      counts.accepted.get(media.id) ?? 0
+    );
     return { id: media.id, name: media.name, count, acceptanceRate };
   });
 }
 
 /** FR042: QRコード別の流入数・承諾率(データがある分のみ、流入数が多い順)。 */
 export async function getQrCodeBreakdown(filters: AnalyticsFilters = {}) {
-  const [qrCodes, sources] = await Promise.all([
+  const [qrCodes, counts] = await Promise.all([
     prisma.qRCode.findMany(),
-    prisma.applicantSource.findMany({
-      where: { qr_code_id: { not: null }, applicant: applicantWhere(filters) },
-      select: {
-        qr_code_id: true,
-        applicant: { select: { selection: { select: { current_stage: true } } } },
-      },
-    }),
+    countSourcesBy("qr_code_id", filters),
   ]);
-
-  const byQrCode = new Map<string, ({ stage_type: string } | null)[]>();
-  for (const source of sources) {
-    const qrCodeId = source.qr_code_id as string;
-    const list = byQrCode.get(qrCodeId) ?? [];
-    list.push(source.applicant.selection?.current_stage ?? null);
-    byQrCode.set(qrCodeId, list);
-  }
 
   return qrCodes
     .map((qrCode) => {
-      const { count, acceptanceRate } = summarizeAcceptance(byQrCode.get(qrCode.id) ?? []);
+      const { count, acceptanceRate } = summarizeAcceptance(
+        counts.all.get(qrCode.id) ?? 0,
+        counts.accepted.get(qrCode.id) ?? 0
+      );
       return {
         id: qrCode.id,
         label: qrCode.label,
@@ -169,16 +170,36 @@ export async function getSchoolBreakdown(filters: AnalyticsFilters = {}) {
     .sort((a, b) => b.count - a.count);
 }
 
-/** FR052: 内定者・承諾者一覧(現在のステージがoffer/acceptanceの応募者)。 */
-export async function getOfferAndAcceptanceSelections(filters: AnalyticsFilters = {}) {
+function offerWhere(filters: AnalyticsFilters): Prisma.SelectionWhereInput {
+  return {
+    current_stage: { stage_type: { in: ["offer", "acceptance"] } },
+    applicant: applicantWhere(filters),
+  };
+}
+
+/**
+ * FR052: 内定者・承諾者一覧(現在のステージがoffer/acceptanceの応募者)。
+ * page を渡すと 50 件ずつのページ送りにする（画面用。cursor は今の条件で見られる行のものだけを使う）。
+ * CSV の書き出しは page なしで全件。
+ */
+export async function getOfferAndAcceptanceSelections(
+  filters: AnalyticsFilters = {},
+  page?: { cursor?: string }
+) {
+  const where = offerWhere(filters);
+  let cursor = page?.cursor;
+  if (cursor && !(await prisma.selection.count({ where: { AND: [where, { id: cursor }] } }))) cursor = undefined;
   return prisma.selection.findMany({
-    where: {
-      current_stage: { stage_type: { in: ["offer", "acceptance"] } },
-      applicant: applicantWhere(filters),
-    },
+    where,
     include: { applicant: { include: { school: true } }, current_stage: true, assignee: true },
-    orderBy: { applicant: { created_at: "desc" } },
+    orderBy: [{ applicant: { created_at: "desc" } }, { id: "desc" }],
+    ...(page ? cursorArgs(cursor) : {}),
   });
+}
+
+/** FR052: 内定者・承諾者の人数。 */
+export async function countOfferAndAcceptanceSelections(filters: AnalyticsFilters = {}) {
+  return prisma.selection.count({ where: offerWhere(filters) });
 }
 
 /** FR053: 全データエクスポート用の応募者一覧(FR103の集計期間は適用しない。全件が対象のエクスポートのため)。 */
