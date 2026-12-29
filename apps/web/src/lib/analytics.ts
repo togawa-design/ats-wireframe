@@ -1,6 +1,7 @@
 import "server-only";
 import { prisma } from "@/lib/prisma";
 import type { Prisma, PositionType } from "@/generated/prisma/client";
+import { cursorArgs } from "@/lib/pagination";
 
 /** FR095(職種区分)・FR103(集計期間)の絞り込み条件。 */
 export type AnalyticsFilters = {
@@ -178,14 +179,21 @@ function offerWhere(filters: AnalyticsFilters): Prisma.SelectionWhereInput {
 
 /**
  * FR052: 内定者・承諾者一覧(現在のステージがoffer/acceptanceの応募者)。
- * take を渡すと、その件数までにする（画面用）。CSV の書き出しは全件。
+ * page を渡すと 50 件ずつのページ送りにする（画面用。cursor は今の条件で見られる行のものだけを使う）。
+ * CSV の書き出しは page なしで全件。
  */
-export async function getOfferAndAcceptanceSelections(filters: AnalyticsFilters = {}, take?: number) {
+export async function getOfferAndAcceptanceSelections(
+  filters: AnalyticsFilters = {},
+  page?: { cursor?: string }
+) {
+  const where = offerWhere(filters);
+  let cursor = page?.cursor;
+  if (cursor && !(await prisma.selection.count({ where: { AND: [where, { id: cursor }] } }))) cursor = undefined;
   return prisma.selection.findMany({
-    where: offerWhere(filters),
+    where,
     include: { applicant: { include: { school: true } }, current_stage: true, assignee: true },
     orderBy: [{ applicant: { created_at: "desc" } }, { id: "desc" }],
-    ...(take ? { take } : {}),
+    ...(page ? cursorArgs(cursor) : {}),
   });
 }
 

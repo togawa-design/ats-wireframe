@@ -499,6 +499,11 @@ model Interview {
   stage                SelectionStage       @relation("InterviewStage", fields: [stage_id], references: [id])
   interviewer          Staff                @relation("InterviewInterviewer", fields: [interviewer_id], references: [id])
   evaluation_responses EvaluationResponse[]
+
+  // 面接の一覧（新しい順に 50 件ずつ）と、面接官の自分の面接・選考からの結合で使う
+  @@index([scheduled_at(sort: Desc), id], map: "interview_scheduled_idx")
+  @@index([interviewer_id, scheduled_at(sort: Desc)], map: "interview_interviewer_idx")
+  @@index([selection_id], map: "interview_selection_idx")
 }
 
 /// 評価シートテンプレート。

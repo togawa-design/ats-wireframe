@@ -97,3 +97,35 @@ test("面接記録の一覧は 51 件以上なら「次へ」で続きが出て�
     runSeed({ mode: "cleanup", run });
   }
 });
+
+test("分析の内定者・承諾者一覧は 50 名ずつで、集計期間を残したまま「次へ」で続きが出る", async ({ page }) => {
+  const run = `${Date.now()}o`;
+  const lastName = `送り${run}`;
+  runSeed({ mode: "seed", target: "offers", run });
+  try {
+    await page.goto("/analytics?from=2000-01-01&to=2000-01-01");
+    const nav = page.getByRole("navigation", { name: "ページ送り" });
+    const rows = rowsOf(page, lastName);
+    const namesOnPage = async () =>
+      (await rows.allInnerTexts()).map((text) => text.match(new RegExp(`${lastName} (o\\d\\d)`))![1]);
+
+    await expect(rows).toHaveCount(50);
+    await expect(nav).toContainText("全 51 名（このページに 50 名）");
+    const first = await namesOnPage();
+
+    await nav.getByRole("link", { name: "次へ" }).click();
+    await expect(page).toHaveURL(/cursor=/);
+    await expect(rows).toHaveCount(1);
+    expect(new Set([...first, ...(await namesOnPage())]).size).toBe(51);
+    const params = new URL(page.url()).searchParams;
+    expect(params.get("from")).toBe("2000-01-01");
+    expect(params.get("to")).toBe("2000-01-01");
+
+    await nav.getByRole("link", { name: "最初へ" }).click();
+    await expect(page).not.toHaveURL(/cursor=/);
+    await expect(rows).toHaveCount(50);
+  } finally {
+    runSeed({ mode: "cleanup", run });
+  }
+});
+

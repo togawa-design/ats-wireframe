@@ -250,24 +250,49 @@ describe("getOfferAndAcceptanceSelections", () => {
   });
 });
 
-describe("内定者・承諾者一覧の件数の上限", () => {
+describe("内定者・承諾者一覧のページ送り", () => {
   const argsOf = () => prismaMock.selection.findMany.mock.calls[0][0]!;
+  const CURSOR = "55555555-5555-4555-8555-555555555555";
 
-  it("take を渡せばその件数まで、登録の新しい順(同じ時刻は id の降順)で取る", async () => {
+  it("page を渡せば 51 件を、登録の新しい順(同じ時刻は id の降順)で取る", async () => {
     prismaMock.selection.findMany.mockResolvedValue([] as never);
 
-    await getOfferAndAcceptanceSelections({}, 50);
+    await getOfferAndAcceptanceSelections({}, {});
 
-    expect(argsOf().take).toBe(50);
+    expect(argsOf().take).toBe(51);
+    expect(argsOf()).not.toHaveProperty("cursor");
     expect(argsOf().orderBy).toEqual([{ applicant: { created_at: "desc" } }, { id: "desc" }]);
   });
 
-  it("take を渡さなければ(CSV の書き出し)上限を付けない", async () => {
+  it("cursor が今の条件で見られる行なら、その次から取る", async () => {
+    prismaMock.selection.findMany.mockResolvedValue([] as never);
+    prismaMock.selection.count.mockResolvedValue(1);
+
+    await getOfferAndAcceptanceSelections({ positionType: "gino" }, { cursor: CURSOR });
+
+    expect(prismaMock.selection.count).toHaveBeenCalledWith({
+      where: { AND: [argsOf().where, { id: CURSOR }] },
+    });
+    expect(argsOf()).toMatchObject({ cursor: { id: CURSOR }, skip: 1, take: 51 });
+  });
+
+  it("cursor が条件の範囲外なら、最初のページを取る", async () => {
+    prismaMock.selection.findMany.mockResolvedValue([] as never);
+    prismaMock.selection.count.mockResolvedValue(0);
+
+    await getOfferAndAcceptanceSelections({}, { cursor: CURSOR });
+
+    expect(argsOf()).not.toHaveProperty("cursor");
+    expect(argsOf().take).toBe(51);
+  });
+
+  it("page を渡さなければ(CSV の書き出し)上限を付けない", async () => {
     prismaMock.selection.findMany.mockResolvedValue([] as never);
 
     await getOfferAndAcceptanceSelections({});
 
     expect(argsOf()).not.toHaveProperty("take");
+    expect(prismaMock.selection.count).not.toHaveBeenCalled();
   });
 
   it("人数は一覧と同じ条件(ステージ・職種区分・期間)で数える", async () => {
@@ -276,7 +301,7 @@ describe("内定者・承諾者一覧の件数の上限", () => {
     const filters = { positionType: "sogo" as const, to: new Date("2026-03-31T23:59:59Z") };
 
     expect(await countOfferAndAcceptanceSelections(filters)).toBe(120);
-    await getOfferAndAcceptanceSelections(filters, 50);
+    await getOfferAndAcceptanceSelections(filters, {});
 
     expect(prismaMock.selection.count).toHaveBeenCalledWith({ where: argsOf().where });
   });

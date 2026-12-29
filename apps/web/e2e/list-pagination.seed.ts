@@ -5,7 +5,7 @@ import { createPrismaClient } from "../src/lib/prisma-client-factory";
 import { E2E_DATABASE_URL } from "./database-url";
 import { E2E_STAFF_EMAIL } from "./global-setup";
 
-type Input = { run: string } & ({ mode: "seed"; target: "applicants" | "interviews" } | { mode: "cleanup" });
+type Input = { run: string } & ({ mode: "seed"; target: "applicants" | "interviews" | "offers" } | { mode: "cleanup" });
 
 const input = JSON.parse(process.env.LIST_PAGINATION_SEED!) as Input;
 const prisma = createPrismaClient(E2E_DATABASE_URL);
@@ -21,6 +21,36 @@ async function main() {
     await prisma.applicantTag.deleteMany({ where: mine });
     await prisma.applicant.deleteMany({ where: { last_name: lastName } });
     await prisma.tag.deleteMany({ where: { name: { startsWith: `送りタグ${input.run}` } } });
+    const flows = { flow: { name: `送りフロー${input.run}` } };
+    await prisma.selectionStage.deleteMany({ where: flows });
+    await prisma.selectionFlow.deleteMany({ where: { name: `送りフロー${input.run}` } });
+    return {};
+  }
+
+  if (input.target === "offers") {
+    // 内定のステージの応募者を 51 人（集計期間を 2000-01-01 にすると、このテストの人だけになる）
+    // E2E の既定のフローには内定のステージが無いので、このテスト専用のフロー（使わない設定）を作る
+    const flow = await prisma.selectionFlow.create({
+      data: {
+        name: `送りフロー${input.run}`,
+        is_default: false,
+        is_active: false,
+        stages: { create: [{ name: "内定", order: 1, stage_type: "offer" }] },
+      },
+      include: { stages: true },
+    });
+    const offerStage = flow.stages[0];
+    for (let i = 0; i < 51; i++) {
+      await prisma.applicant.create({
+        data: {
+          last_name: lastName,
+          first_name: `o${String(i).padStart(2, "0")}`,
+          email: `e2e-page-offer-${input.run}-${i}@example.com`,
+          created_at: new Date(OLD + (i < 5 ? 0 : i) * 1000),
+          selection: { create: { flow_id: flow.id, current_stage_id: offerStage.id } },
+        },
+      });
+    }
     return {};
   }
 

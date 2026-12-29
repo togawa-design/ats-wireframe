@@ -13,7 +13,8 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { PAGE_SIZE } from "@/lib/pagination";
+import { pageHref, parseCursor, splitPage } from "@/lib/pagination";
+import { PageNav } from "@/components/page-nav";
 import { requireStaff } from "@/lib/auth";
 import { canExport, canViewAnalytics, restrictedPositionType } from "@/lib/permissions";
 import { logPermissionDenied } from "@/lib/security-log";
@@ -40,18 +41,20 @@ export default async function AnalyticsPage({ searchParams }: PageProps<"/analyt
   const fromRaw = typeof params.from === "string" ? params.from : undefined;
   const toRaw = typeof params.to === "string" ? params.to : undefined;
   const filters = { positionType, from: parseFromDate(fromRaw), to: parseToDate(toRaw) };
+  const cursor = parseCursor(params);
 
-  const [funnel, mediaBreakdown, qrCodeBreakdown, schoolBreakdown, offerSelections, offerTotal] =
+  const [funnel, mediaBreakdown, qrCodeBreakdown, schoolBreakdown, offerRows, offerTotal] =
     await Promise.all([
       getFunnelData(filters),
       getMediaBreakdown(filters),
       getQrCodeBreakdown(filters),
       getSchoolBreakdown(filters),
-      // 画面に出すのは 50 人まで。全員は CSV で書き出す
-      getOfferAndAcceptanceSelections(filters, PAGE_SIZE),
+      // 画面は 50 名ずつのページ送り（FR052）。CSV は全員
+      getOfferAndAcceptanceSelections(filters, { cursor }),
       countOfferAndAcceptanceSelections(filters),
     ]);
 
+  const { items: offerSelections, nextCursor } = splitPage(offerRows);
   const maxFunnelCount = Math.max(1, ...funnel.map((f) => f.count));
   const maxMediaCount = Math.max(1, ...mediaBreakdown.map((m) => m.count));
 
@@ -238,7 +241,7 @@ export default async function AnalyticsPage({ searchParams }: PageProps<"/analyt
               {offerSelections.length === 0 && (
                 <TableRow>
                   <TableCell colSpan={4} className="text-center text-muted-foreground">
-                    内定・内定承諾段階の応募者はいません
+                    {cursor ? "このページに表示する内定者・承諾者はありません。「最初へ」から開き直してください" : "内定・内定承諾段階の応募者はいません"}
                   </TableCell>
                 </TableRow>
               )}
@@ -265,14 +268,14 @@ export default async function AnalyticsPage({ searchParams }: PageProps<"/analyt
               ))}
             </TableBody>
           </Table>
-          {offerTotal > offerSelections.length && (
-            <p className="px-4 py-3 text-sm text-muted-foreground">
-              全 {offerTotal.toLocaleString()} 名のうち、新しく登録された {offerSelections.length} 名を表示しています。
-              {canExport(staff)
-                ? "全員は CSV で書き出せます。"
-                : "残りの人は、応募者一覧で現在のステージを「内定」「承諾」に絞り込むと確かめられます（集計期間の条件は付きません）。"}
-            </p>
-          )}
+          <PageNav
+            total={offerTotal}
+            shown={offerSelections.length}
+            isFirstPage={!cursor}
+            firstHref={pageHref("/analytics", params, null)}
+            nextHref={nextCursor ? pageHref("/analytics", params, nextCursor) : null}
+            unit="名"
+          />
         </CardContent>
       </Card>
     </div>
