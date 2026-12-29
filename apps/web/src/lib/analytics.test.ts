@@ -10,7 +10,7 @@ import {
   getSchoolBreakdown,
   getOfferAndAcceptanceSelections,
   countOfferAndAcceptanceSelections,
-  getAllApplicantsForExport,
+  iterateApplicantsForExport,
 } from "./analytics";
 
 vi.mock("@/lib/prisma", () => ({
@@ -352,10 +352,10 @@ describe("FR095: 職種区分によるアクセス制限", () => {
     );
   });
 
-  it("getAllApplicantsForExportは指定した職種区分でApplicantを絞り込む", async () => {
+  it("iterateApplicantsForExportは指定した職種区分でApplicantを絞り込む", async () => {
     prismaMock.applicant.findMany.mockResolvedValue([] as never);
 
-    await getAllApplicantsForExport("sogo");
+    await iterateApplicantsForExport("sogo").next();
 
     expect(prismaMock.applicant.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -366,7 +366,7 @@ describe("FR095: 職種区分によるアクセス制限", () => {
 
   it("職種区分未指定(null)ならどの関数も絞り込み無し({})になる", async () => {
     prismaMock.applicant.findMany.mockResolvedValue([] as never);
-    await getAllApplicantsForExport();
+    await iterateApplicantsForExport().next();
     expect(prismaMock.applicant.findMany).toHaveBeenCalledWith(
       expect.objectContaining({ where: {} })
     );
@@ -420,9 +420,9 @@ describe("FR103: 集計期間による絞り込み", () => {
     );
   });
 
-  it("getAllApplicantsForExportは集計期間を考慮しない(全件対象のエクスポートのため)", async () => {
+  it("iterateApplicantsForExportは集計期間を考慮しない(全件対象のエクスポートのため)", async () => {
     prismaMock.applicant.findMany.mockResolvedValue([] as never);
-    await getAllApplicantsForExport("gino");
+    await iterateApplicantsForExport("gino").next();
     expect(prismaMock.applicant.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { OR: [{ position_type: "gino" }, { position_type: null }] },

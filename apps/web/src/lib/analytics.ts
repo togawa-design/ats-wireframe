@@ -202,11 +202,23 @@ export async function countOfferAndAcceptanceSelections(filters: AnalyticsFilter
   return prisma.selection.count({ where: offerWhere(filters) });
 }
 
-/** FR053: 全データエクスポート用の応募者一覧(FR103の集計期間は適用しない。全件が対象のエクスポートのため)。 */
-export async function getAllApplicantsForExport(positionType: PositionType | null = null) {
-  return prisma.applicant.findMany({
-    where: applicantWhere({ positionType }),
-    include: { school: true, selection: { include: { current_stage: true } } },
-    orderBy: { created_at: "desc" },
-  });
+/**
+ * FR053: 全データエクスポート用の応募者を、batchSize 件ずつ新しい順に返す
+ * (FR103の集計期間は適用しない。全件が対象のエクスポートのため)。
+ * 全件を一度にメモリへ読まないよう、カーソルで分けて読む。
+ */
+export async function* iterateApplicantsForExport(positionType: PositionType | null = null, batchSize = 1000) {
+  let cursor: string | undefined;
+  for (;;) {
+    const batch = await prisma.applicant.findMany({
+      where: applicantWhere({ positionType }),
+      include: { school: true, selection: { include: { current_stage: true } } },
+      orderBy: [{ created_at: "desc" }, { id: "desc" }],
+      take: batchSize,
+      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+    });
+    if (batch.length > 0) yield batch;
+    if (batch.length < batchSize) return;
+    cursor = batch[batch.length - 1].id;
+  }
 }

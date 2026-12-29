@@ -6,8 +6,10 @@ test("選考フローにステージを追加して削除できる", async ({ pa
   await page.goto("/masters/selection-flows");
   await expect(page.getByRole("heading", { name: "選考フロー" })).toBeVisible();
 
-  await page.getByLabel("新規ステージ名").fill(stageName);
-  await page.getByRole("button", { name: "ステージ追加" }).click();
+  // ほかのテストが一時的にフローを足していても、既定のフローのカードの中だけを操作する
+  const defaultFlow = page.locator('[data-slot="card"]').filter({ hasText: "デフォルト" });
+  await defaultFlow.getByLabel("新規ステージ名").fill(stageName);
+  await defaultFlow.getByRole("button", { name: "ステージ追加" }).click();
 
   const nameInput = page.locator(`input[value="${stageName}"]`);
   await expect(nameInput).toBeVisible();

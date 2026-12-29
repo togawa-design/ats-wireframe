@@ -42,7 +42,7 @@ test("採用担当者がエントリー受付からLINE連携・選考進行・�
 
   // 3. 選考管理(FR010/011/014): リスト表示でステージを最終ステージまで進める
   await page.goto("/selections");
-  await page.getByRole("button", { name: "リスト" }).click();
+  await page.getByRole("link", { name: "リスト" }).click();
   const selectionRow = page.getByRole("row").filter({ hasText: `${lastName} ${firstName}` });
   await expect(selectionRow).toBeVisible();
   await expect(selectionRow.getByText("エントリー")).toBeVisible();
@@ -70,7 +70,7 @@ test("採用担当者がエントリー受付からLINE連携・選考進行・�
 
   // 5. 承諾確認: 選考結果を「合格」に変更する
   await page.goto("/selections");
-  await page.getByRole("button", { name: "リスト" }).click();
+  await page.getByRole("link", { name: "リスト" }).click();
   await selectionRow.locator("select").selectOption("passed");
   await expect(selectionRow.locator("select")).toHaveValue("passed");
 

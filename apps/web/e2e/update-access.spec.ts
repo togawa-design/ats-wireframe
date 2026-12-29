@@ -113,7 +113,7 @@ async function open(page: Page, url: string) {
 
 async function openList(page: Page) {
   await open(page, "/selections");
-  await page.getByRole("button", { name: "リスト" }).click();
+  await page.getByRole("link", { name: "リスト" }).click();
 }
 
 test.describe.configure({ mode: "serial" });

@@ -31,9 +31,11 @@ export type SelectionRow = {
 export function SelectionsListView({
   selections,
   canEdit,
+  emptyText = "選考中の応募者がいません",
 }: {
   selections: SelectionRow[];
   canEdit: boolean;
+  emptyText?: string;
 }) {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [bulkResult, setBulkResult] = useState<SelectionResult>("passed");
@@ -129,7 +131,7 @@ export function SelectionsListView({
               {selections.length === 0 && (
                 <TableRow>
                   <TableCell colSpan={canEdit ? 6 : 4} className="text-center text-muted-foreground">
-                    選考中の応募者がいません
+                    {emptyText}
                   </TableCell>
                 </TableRow>
               )}

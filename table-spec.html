@@ -972,6 +972,7 @@
           <tr><td><code>current_stage_id</code></td><td>UUID</td><td>NO</td><td>—</td><td><span class="badge badge-fk">FK</span> → <span class="fk-ref">SelectionStage.id</span> 現在のステージ</td></tr>
           <tr><td><code>result</code></td><td>selection_result</td><td>NO</td><td>'pending'</td><td><span class="badge badge-enum">ENUM</span> pending / passed / failed / withdrawn / offer_declined</td></tr>
           <tr><td><code>assigned_to</code></td><td>UUID</td><td>YES</td><td>NULL</td><td><span class="badge badge-fk">FK</span> → <span class="fk-ref">Staff.id</span> 担当採用者</td></tr>
+          <tr><td><code>created_at</code></td><td>TIMESTAMP</td><td>NO</td><td>CURRENT_TIMESTAMP</td><td><span class="badge badge-new">NEW</span> 選考の一覧・カンバンを新しい順に並べるため（既存の行は応募者の登録日時で埋めた）</td></tr>
         </tbody>
       </table>
       <table class="idx-table" style="margin-top:12px;">
@@ -979,6 +980,8 @@
         <tbody>
           <tr><td><code>selection_stage_idx</code></td><td>current_stage_id</td><td>BTREE</td><td>ステージ別カンバン表示</td></tr>
           <tr><td><code>selection_result_idx</code></td><td>result</td><td>BTREE</td><td>内定者・承諾者の絞り込み</td></tr>
+          <tr><td><code>selection_created_idx</code></td><td>created_at DESC, id DESC</td><td>BTREE</td><td>選考のリストを新しい順に 50 件ずつ</td></tr>
+          <tr><td><code>selection_stage_created_idx</code></td><td>current_stage_id, created_at DESC, id DESC</td><td>BTREE</td><td>カンバンの列・ステージで絞ったリストを新しい順に</td></tr>
         </tbody>
       </table>
     </div>

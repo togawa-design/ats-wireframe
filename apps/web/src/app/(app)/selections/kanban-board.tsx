@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
+import Link from "next/link";
 import {
   DndContext,
   DragOverlay,
@@ -52,8 +53,10 @@ function Card({ card }: { card: SelectionCard }) {
   );
 }
 
-function Column({ stage, cards }: { stage: Stage; cards: SelectionCard[] }) {
+function Column({ stage, cards, total }: { stage: Stage; cards: SelectionCard[]; total: number }) {
   const { setNodeRef, isOver } = useDroppable({ id: stage.id });
+  // 列には新しい順に一部だけを出す（件数が増えても画面が重くならないように）。残りはリストで見る
+  const hidden = Math.max(total - cards.length, 0);
 
   return (
     <div
@@ -65,13 +68,21 @@ function Column({ stage, cards }: { stage: Stage; cards: SelectionCard[] }) {
     >
       <div className="flex items-center justify-between text-sm font-semibold">
         {stage.name}
-        <span className="text-xs font-normal text-muted-foreground">{cards.length}</span>
+        <span className="text-xs font-normal text-muted-foreground">全 {total.toLocaleString()} 名</span>
       </div>
       <div className="flex flex-col gap-2">
         {cards.map((card) => (
           <Card key={card.id} card={card} />
         ))}
       </div>
+      {hidden > 0 && (
+        <Link
+          href={`/selections?view=list&stage_id=${stage.id}`}
+          className="text-xs text-primary underline underline-offset-2"
+        >
+          ほか {hidden.toLocaleString()} 名はリストで見る
+        </Link>
+      )}
     </div>
   );
 }
@@ -79,11 +90,15 @@ function Column({ stage, cards }: { stage: Stage; cards: SelectionCard[] }) {
 export function KanbanBoard({
   stages,
   initialCards,
+  stageTotals,
 }: {
   stages: Stage[];
   initialCards: SelectionCard[];
+  /** ステージごとの全件数（列に出していない分も含む） */
+  stageTotals: Record<string, number>;
 }) {
   const [cards, setCards] = useState(initialCards);
+  const [totals, setTotals] = useState(stageTotals);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [, startTransition] = useTransition();
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
@@ -117,6 +132,12 @@ export function KanbanBoard({
     }
 
     setCards((prev) => prev.map((c) => (c.id === cardId ? { ...c, stageId: toStageId } : c)));
+    const fromStageId = card.stageId;
+    setTotals((prev) => ({
+      ...prev,
+      [fromStageId]: Math.max((prev[fromStageId] ?? 1) - 1, 0),
+      [toStageId]: (prev[toStageId] ?? 0) + 1,
+    }));
     startTransition(() => {
       moveToStage(cardId, toStageId, note);
     });
@@ -128,7 +149,12 @@ export function KanbanBoard({
     <DndContext sensors={sensors} onDragStart={handleDragStart} onDragEnd={handleDragEnd}>
       <div className="flex gap-3 overflow-x-auto pb-2">
         {stages.map((stage) => (
-          <Column key={stage.id} stage={stage} cards={cards.filter((c) => c.stageId === stage.id)} />
+          <Column
+            key={stage.id}
+            stage={stage}
+            cards={cards.filter((c) => c.stageId === stage.id)}
+            total={totals[stage.id] ?? 0}
+          />
         ))}
       </div>
       <DragOverlay>{activeCard && <Card card={activeCard} />}</DragOverlay>
