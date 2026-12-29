@@ -1,8 +1,9 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { mockDeep, type DeepMockProxy } from "vitest-mock-extended";
 import type { PrismaClient } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import { logSecurityEvent } from "@/lib/security-log";
+import { isOutsideBusinessHoursNow } from "@/lib/business-hours";
 import { auditLogData, logAuditEvent, recordAuditLog } from "./audit-log";
 
 vi.mock("@/lib/prisma", () => ({
@@ -10,6 +11,9 @@ vi.mock("@/lib/prisma", () => ({
 }));
 vi.mock("@/lib/security-log", () => ({
   logSecurityEvent: vi.fn(),
+}));
+vi.mock("@/lib/business-hours", () => ({
+  isOutsideBusinessHoursNow: vi.fn(),
 }));
 vi.mock("next/headers", () => ({
   headers: vi.fn(),
@@ -23,6 +27,10 @@ async function mockHeaders(value: string | null) {
     new Map(value ? [["x-forwarded-for", value]] : []) as never
   );
 }
+
+beforeEach(() => {
+  vi.mocked(isOutsideBusinessHoursNow).mockReset().mockResolvedValue(false);
+});
 
 describe("recordAuditLog", () => {
   it("x-forwarded-forの先頭IPを記録する", async () => {
@@ -96,6 +104,8 @@ describe("recordAuditLog", () => {
       staffId: "staff-1",
       targetType: "Applicant",
       targetId: undefined,
+      severity: undefined,
+      outsideBusinessHours: false,
     });
   });
 });
@@ -136,6 +146,62 @@ describe("auditLogData / logAuditEvent（ほかの更新と同じトランザク
       staffId: "staff-1",
       targetType: "Applicant",
       targetId: "applicant-1",
+      severity: undefined,
+      outsideBusinessHours: false,
+    });
+  });
+});
+
+describe("logAuditEvent の outsideBusinessHours と severity", () => {
+  const logged = () => vi.mocked(logSecurityEvent).mock.lastCall![0];
+
+  it.each(["export", "delete_applicant"] as const)("%s は判定の結果（true / false）を付ける", async (action) => {
+    for (const outside of [true, false]) {
+      vi.mocked(isOutsideBusinessHoursNow).mockResolvedValue(outside);
+
+      await logAuditEvent({ staffId: "staff-1", action });
+
+      expect(logged().outsideBusinessHours).toBe(outside);
+    }
+  });
+
+  it.each([
+    "login",
+    "logout",
+    "document_export",
+    "status_change",
+    "offer",
+    "acceptance",
+    "line_send",
+    "edit_applicant",
+    "business_hours_change",
+  ] as const)("%s は判定せず、値を付けない", async (action) => {
+    await logAuditEvent({ staffId: "staff-1", action });
+
+    expect(logged().outsideBusinessHours).toBeUndefined();
+    expect(isOutsideBusinessHoursNow).not.toHaveBeenCalled();
+  });
+
+  it("業務時間の変更は settings.business_hours_changed を NOTICE で出し、変更前後の値は出さない", async () => {
+    vi.mocked(logSecurityEvent).mockClear();
+
+    await logAuditEvent({
+      staffId: "staff-1",
+      action: "business_hours_change",
+      targetType: "BusinessHours",
+      beforeValue: { startMinute: 540 },
+      afterValue: { startMinute: 600 },
+    });
+
+    expect(logSecurityEvent).toHaveBeenCalledWith({
+      event: "settings.business_hours_changed",
+      severity: "NOTICE",
+      result: "success",
+      message: "監査ログ: business_hours_change",
+      staffId: "staff-1",
+      targetType: "BusinessHours",
+      targetId: undefined,
+      outsideBusinessHours: undefined,
     });
   });
 });
