@@ -176,3 +176,36 @@ describe("sendBulkLineMessage の送信先の絞り込み", () => {
     }
   );
 });
+
+describe("sendBulkLineMessage の回数の制限", () => {
+  const recipients = [{ id: "a1", last_name: "架空", first_name: "一郎", line_user_id: "U1" }];
+
+  it("制限にかかったら、例外にせず { ok:false } を返し、何も送らない・書かない", async () => {
+    const { withRateLimit } = await import("@/lib/rate-limit");
+    vi.clearAllMocks();
+    vi.mocked(getCurrentStaff).mockResolvedValue(mockStaff);
+    vi.mocked(withRateLimit).mockResolvedValueOnce({ ok: false });
+    prismaMock.applicant.findMany.mockResolvedValue(recipients as never);
+
+    const result = await sendBulkLineMessage(buildForm({ text: "hi" }));
+
+    expect(result).toEqual({ ok: false, error: "短い間に続けて送信しています" });
+    expect(sendTextMessage).not.toHaveBeenCalled();
+    expect(prismaMock.lineMessage.create).not.toHaveBeenCalled();
+    expect(prismaMock.lineBroadcast.update).not.toHaveBeenCalled();
+  });
+
+  it("監査ログは、最初の 1 通を送る前に書く", async () => {
+    vi.clearAllMocks();
+    vi.mocked(getCurrentStaff).mockResolvedValue(mockStaff);
+    prismaMock.applicant.findMany.mockResolvedValue(recipients as never);
+    prismaMock.lineBroadcast.create.mockResolvedValue({ id: "broadcast-1" } as never);
+    vi.mocked(sendTextMessage).mockResolvedValue(undefined);
+
+    await sendBulkLineMessage(buildForm({ text: "hi" }));
+
+    expect(vi.mocked(recordAuditLog).mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(sendTextMessage).mock.invocationCallOrder[0]
+    );
+  });
+});

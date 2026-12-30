@@ -9,6 +9,7 @@ import {
 } from "@/lib/firebase/admin";
 import { prisma } from "@/lib/prisma";
 import { recordAuditLog } from "@/lib/audit-log";
+import { clientIpFromForwardedFor } from "@/lib/client-ip";
 import { logAuthFailed } from "@/lib/security-log";
 
 /**
@@ -61,7 +62,7 @@ export async function POST(request: Request) {
 
   const sessionCookie = await createSessionCookie(idToken);
   const headersList = await headers();
-  const ipAddress = headersList.get("x-forwarded-for")?.split(",")[0]?.trim() ?? "unknown";
+  const ipAddress = clientIpFromForwardedFor(headersList.get("x-forwarded-for"));
   const userAgent = headersList.get("user-agent") ?? "unknown";
 
   await prisma.staffSession.create({

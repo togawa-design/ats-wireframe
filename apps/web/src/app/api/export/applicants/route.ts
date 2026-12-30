@@ -5,6 +5,7 @@ import { logPermissionDenied } from "@/lib/security-log";
 import { iterateApplicantsForExport } from "@/lib/analytics";
 import { csvStreamResponse } from "@/lib/csv-stream";
 import { RATE_LIMIT_MESSAGE, RATE_RULES, withRateLimit } from "@/lib/rate-limit";
+import { isCrossSiteRequest } from "@/lib/cross-site";
 
 const APPLICANT_TYPE_LABELS: Record<string, string> = {
   new_grad: "新卒",
@@ -14,7 +15,7 @@ const APPLICANT_TYPE_LABELS: Record<string, string> = {
 const HIRE_TYPE_LABELS: Record<string, string> = { new_grad: "新卒", mid_career: "中途" };
 
 /** FR053: 全データエクスポート(応募者一覧CSV)。 */
-export async function GET() {
+export async function GET(request: Request) {
   const staff = await getCurrentStaff();
   // 書き出しは管理者・採用担当だけ（閲覧のみ・面接官は不可）
   if (!staff || !canExport(staff)) {
@@ -22,6 +23,8 @@ export async function GET() {
     return NextResponse.json({ error: "この操作を行う権限がありません" }, { status: 403 });
   }
 
+  // 別のサイトからの移動では書き出さない（回数の枠を減らされない・本人の名前で記録されない）
+  if (isCrossSiteRequest(request)) return NextResponse.json({ error: "この画面から書き出してください" }, { status: 403 });
   // 回数の制限（1 時間に 10 回）を確かめ、書き出す前に監査ログを書く
   const started = await withRateLimit(staff, RATE_RULES.export, async () => null, () => ({ targetType: "applicants" }));
   if (!started.ok) return NextResponse.json({ error: RATE_LIMIT_MESSAGE.export }, { status: 429 });

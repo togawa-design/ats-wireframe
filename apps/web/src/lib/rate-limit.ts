@@ -9,10 +9,10 @@ type Staff = { id: string; role: string };
 /** 回数の制限（security.html のレート制限）。監査ログの行を数える */
 type RateRule = {
   /** 制限の名前（ログの reason・ロックの鍵に使う） */
-  name: "line_broadcast" | "export";
+  name: "line_broadcast" | "line_direct" | "export";
   action: AuditAction;
-  /** 数える監査ログの target_type */
-  targetTypes: string[];
+  /** 数える監査ログの target_type。省略したら action だけで数える */
+  targetTypes?: string[];
   windowMs: number;
   limit: (staff: Staff) => number;
 };
@@ -26,11 +26,21 @@ export const RATE_RULES = {
     windowMs: 60_000,
     limit: (staff) => (staff.role === "admin" ? 3 : 1),
   },
-  /** データの書き出し（応募者・内定者の CSV）: 10 回/時 */
+  /**
+   * 応募者詳細からの 1 対 1 の送信: 30 回/分。security.html の一斉送信の枠とは別に数える
+   * （応募者を変えながら繰り返して、実質の一斉送信にならないように）
+   */
+  lineDirect: {
+    name: "line_direct",
+    action: "line_send",
+    targetTypes: ["Applicant"],
+    windowMs: 60_000,
+    limit: () => 30,
+  },
+  /** データの書き出し（応募者・内定者の CSV）: 10 回/時。export の監査ログはすべて数える（数え漏れを防ぐ） */
   export: {
     name: "export",
     action: "export",
-    targetTypes: ["applicants", "offers"],
     windowMs: 60 * 60_000,
     limit: () => 10,
   },
@@ -44,6 +54,12 @@ type AuditParams = Omit<Parameters<typeof auditLogData>[0], "staffId" | "action"
  * 処理の前に記録するので、途中で止まっても「誰が始めたか」は残る。
  * 超えていれば何もせず { ok: false } を返し、rate.limited を構造化ログに出す。
  */
+/**
+ * トランザクションの上限。run で送信先を確保する（アンケートで数万行を書く）ので、Prisma の既定の 5 秒では足りない。
+ * 4 万件の確保は手元で 2〜3 秒、まれに十数秒かかった
+ */
+const TX_TIMEOUT_MS = 60_000;
+
 export async function withRateLimit<T>(
   staff: Staff,
   rule: RateRule,
@@ -56,7 +72,7 @@ export async function withRateLimit<T>(
       where: {
         staff_id: staff.id,
         action: rule.action,
-        target_type: { in: rule.targetTypes },
+        ...(rule.targetTypes ? { target_type: { in: rule.targetTypes } } : {}),
         created_at: { gte: new Date(Date.now() - rule.windowMs) },
       },
     });
@@ -65,7 +81,7 @@ export async function withRateLimit<T>(
     const params = audit(value);
     await tx.auditLog.create({ data: await auditLogData({ ...params, staffId: staff.id, action: rule.action }) });
     return { ok: true as const, value, params };
-  });
+  }, { maxWait: 10_000, timeout: TX_TIMEOUT_MS });
 
   if (!result.ok) {
     await logSecurityEvent({
@@ -83,5 +99,6 @@ export async function withRateLimit<T>(
 
 export const RATE_LIMIT_MESSAGE = {
   line_broadcast: "短い間に続けて送信しています。1 分ほど待ってから、もう一度送信してください",
+  line_direct: "短い間に続けて送信しています。少し待ってから、もう一度送信してください",
   export: "書き出しの回数の上限（1 時間に 10 回）に達しました。時間をおいてから、もう一度お試しください",
 } as const;
