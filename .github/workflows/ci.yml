@@ -41,7 +41,7 @@ jobs:
           node-version: 24
           cache: npm
           cache-dependency-path: apps/web/package-lock.json
-      # 手元と同じく、依存のインストールのスクリプトは動かさない
+      # 依存のインストールのスクリプトは動かさない（要る部品は lockfile の OS ごとの版で入る。Prisma のクライアントは手で作る）
       - run: npm ci --ignore-scripts
       - run: npx prisma generate
       # Next.js のルートの型を作る（型チェックに要る）

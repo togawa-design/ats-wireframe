@@ -44,16 +44,12 @@ jobs:
         with:
           distribution: temurin
           java-version: "25"
+      # 依存のインストールのスクリプトは動かさない（要る部品は lockfile の OS ごとの版で入る。Prisma のクライアントは前処理で作る）
       - run: npm ci --ignore-scripts
       - run: npx playwright install --with-deps chromium
-      # PostgreSQL を立て、マイグレーションを流し、Prisma のクライアントを作る
-      - run: npm run pretest:e2e
-      # 手元と同じく 1 本ずつ流す（同時に動かすとカンバンのドラッグなどが不安定になる）。CI では 1 回だけ再試行する
-      - name: E2E
-        env:
-          FIREBASE_AUTH_EMULATOR_HOST: localhost:9099
-          FIREBASE_STORAGE_EMULATOR_HOST: localhost:9199
-        run: npx firebase emulators:exec --project fujiarte-ats-e2e --only auth,storage "playwright test --workers=1"
+      # 手元と同じ npm run test:e2e（前処理で PostgreSQL・マイグレーション・Prisma のクライアント、
+      # エミュレーターの中で Playwright を 1 本ずつ、後処理で PostgreSQL を止める）。CI では 1 回だけ再試行する
+      - run: npm run test:e2e
       # 落ちたときだけ、調べるための記録（トレース・画面）を残す。データは架空のもの
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
