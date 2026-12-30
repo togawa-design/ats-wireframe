@@ -59,6 +59,9 @@ export type SecurityLogEntry = {
   targetId?: string;
   /** 業務時間外の操作か（監視で使う） */
   outsideBusinessHours?: boolean;
+  /** 送信などをまとめて行ったときの成功・失敗の件数（失敗の割合で通知できるように、文とは別に出す） */
+  succeeded?: number;
+  failed?: number;
 };
 
 /** 利用者の ID を、照合はできるが元に戻せない値にする（ルール §3.2 の「uid（ハッシュ可）」）。 */
@@ -95,6 +98,8 @@ export async function logSecurityEvent(entry: SecurityLogEntry): Promise<void> {
       targetType: entry.targetType,
       targetId: entry.targetId,
       outsideBusinessHours: entry.outsideBusinessHours,
+      succeeded: entry.succeeded,
+      failed: entry.failed,
       requestId,
       ip,
     };
@@ -108,6 +113,8 @@ export async function logSecurityEvent(entry: SecurityLogEntry): Promise<void> {
 export function logPermissionDenied(params: {
   staffId?: string;
   permission: string;
+  /** 権限そのものではない理由で断ったとき（例: cross_site） */
+  reason?: string;
   targetType?: string;
   targetId?: string;
 }): Promise<void> {

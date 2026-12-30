@@ -482,6 +482,8 @@ describe("送信先の確保と、リマインドの間隔", () => {
         severity: "INFO",
         reason: undefined,
         message: expect.stringContaining("成功 2 件・失敗 0 件"),
+        succeeded: 2,
+        failed: 0,
         targetType: "Survey",
         targetId: "survey-1",
       })
@@ -496,6 +498,8 @@ describe("送信先の確保と、リマインドの間隔", () => {
         severity: "WARNING",
         reason: "partial_failure",
         message: expect.stringContaining("成功 1 件・失敗 1 件"),
+        succeeded: 1,
+        failed: 1,
       })
     );
     // 相手の LINE の ID やエラーの中身は出さない
