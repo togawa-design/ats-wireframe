@@ -331,7 +331,7 @@
         <tbody>
           <tr>
             <td><strong>HTTPS強制</strong></td>
-            <td>Firebase App Hosting はデフォルトで HTTPS を強制。HTTP へのアクセスは自動リダイレクト。独自ドメインでも TLS 証明書を自動発行・更新。</td>
+            <td>Cloud Run は HTTPS で受け付ける（Google が管理する証明書）。独自ドメインでも TLS 証明書を自動発行・更新。</td>
             <td><span class="badge badge-infra">インフラ</span> 自動</td>
           </tr>
           <tr>
@@ -456,7 +456,7 @@
           </tr>
           <tr>
             <td><strong>通信</strong></td>
-            <td>TLS 1.2以上。Firebase App Hosting が自動管理。</td>
+            <td>TLS 1.2以上。Cloud Run が自動管理。</td>
             <td><span class="badge badge-infra">GCP自動</span></td>
           </tr>
           <tr>
@@ -630,7 +630,7 @@ service firebase.storage {
         <tbody>
           <tr>
             <td><strong>ネットワーク</strong></td>
-            <td>Public IP を無効化。Firebase App Hosting からは <strong>Cloud SQL Auth Proxy（Private IP）</strong> 経由でのみ接続。インターネットからの直接接続は不可。</td>
+            <td>Cloud Run からは <strong>組み込みの Cloud SQL 接続（IAM で許したサービスアカウントだけ）</strong> 経由で接続する。許可ネットワーク（IP の許可リスト）は登録せず、インターネットから直接はつながない。</td>
           </tr>
           <tr>
             <td><strong>認証</strong></td>

@@ -16,7 +16,7 @@ export type QueueMode = "cloud-tasks" | "direct";
 
 /** 直接呼ぶ形は、エミュレーターを使う手元・E2E だけ。本番の設定で選ばれたら止める（ADR-0003 の実装の分け方） */
 export function queueMode(): QueueMode {
-  // Cloud Run（App Hosting の裏も）では K_SERVICE が入る。そこでは直接呼ぶ形を選ばせない
+  // Cloud Run では K_SERVICE が入る。そこでは直接呼ぶ形を選ばせない
   const emulator = Boolean(process.env.FIREBASE_AUTH_EMULATOR_HOST) && !process.env.K_SERVICE;
   const configured = process.env.JOBS_QUEUE_MODE;
   if (configured === "direct") {

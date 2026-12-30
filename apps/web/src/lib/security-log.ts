@@ -5,7 +5,7 @@ import { clientIpFromForwardedFor } from "@/lib/client-ip";
 
 /**
  * 全社の監視ルール §3.2 の構造化ログ（アプリログ）を標準出力に JSON 1 行で書く。
- * Cloud Run / App Hosting では Cloud Logging が JSON を解析し、severity・各フィールドで検索・集計できる。
+ * Cloud Run では Cloud Logging が JSON を解析し、severity・各フィールドで検索・集計できる。
  *
  * 監査ログ（AuditLog テーブル, FR088）は「誰が何をしたか」を画面で見るための記録で、staff_id が必須。
  * ログイン失敗のように担当者が特定できない事象はこちらにだけ出す。
