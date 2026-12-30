@@ -79,4 +79,14 @@ updates:
       - dependency-name: postgres
         update-types: ["version-update:semver-major"]
 
-  # GitHub Actions は、ワークフロー（.github/workflows/）を追加したときにここへ足す
+  # GitHub Actions（.github/workflows/。アクションは SHA で固定し、版はコメントに書く）
+  - package-ecosystem: github-actions
+    directory: /
+    target-branch: develop
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:00"
+      timezone: Asia/Tokyo
+    commit-message:
+      prefix: "chore(deps)"

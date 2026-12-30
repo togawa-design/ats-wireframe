@@ -32,7 +32,7 @@ E2Eは2階層で運用する。
   という手順でログイン済み状態を作る。バイパスするのは「Googleの画面」だけで、アプリ側の認証ロジック自体は本番同様にテストされる。
 - **DB**: 本番のCloud SQLは絶対に使わない。`e2e/docker-compose.yml` でローカルPostgresを都度起動し、マイグレーション+シードを流してから実行する。
   - 接続先は `e2e/database-url.ts` に固定している。シェルや `.env` の `DATABASE_URL` は使わない（seed が開発用・本番の DB に書き込まないため）。別の使い捨ての DB で動かすときだけ `E2E_DATABASE_URL` で差し替える。
-- 実行: `npm run test:e2e`（Docker起動 → マイグレーション → Firebase Emulator起動 → Playwright実行 → Docker停止、まで一括）
+- 実行: `npm run test:e2e`（Docker起動 → マイグレーション → Firebase Emulator起動 → Playwright実行（1 本ずつ。同時に動かすとカンバンのドラッグなどが不安定になる） → Docker停止、まで一括）
 
 ### 実行環境について
 
@@ -42,7 +42,14 @@ E2Eは2階層で運用する。
 - `npx prisma dev` の使い捨ての DB には pg_bigm が入らず、マイグレーションが通らないので、E2E には使えない。Docker を使う。
 - Prisma 7 は `.env` を自動で読まず、クライアントの生成も自動ではない。`npm ci` のあとや `prisma/schema.prisma` を変えたあとは、`DATABASE_URL` を設定して `npx prisma generate` を実行する（`npm run test:e2e` は前処理で生成する）。
 
+## CI（GitHub Actions）
+
+- `CI`（`.github/workflows/ci.yml`）: develop・main 宛ての PR ごとに、`apps/web` の型チェック・lint・単体テストと、`apps/rpa-worker` のビルド・単体テストを流す
+- `E2E`（`.github/workflows/e2e.yml`）: develop・main 宛ての PR で、手元と同じ `npm run test:e2e`（Docker の PostgreSQL・Firebase のエミュレーター・Playwright を 1 本ずつ）を流す。落ちたときはトレースなどを Actions の成果物に 7 日残す
+- どちらも md・`docs/`・ルートの HTML・`poc/` だけの変更では流さない。同じ PR で新しい実行が始まると古い実行を止める
+- E2E で押さえている業務の流れは `docs/e2e-coverage.md`
+- 必須のチェック（通らないとマージできない）にするのは、ワークフローが安定してから（kanshi に知らせる）。文書だけの PR ではワークフローが起動せず結果が届かないので、必須にするときは paths-ignore をやめてジョブの中で変更を見て飛ばす形に変える
+
 ## 今後の課題（未着手）
 
-- CI（GitHub Actions）への組み込み。現状は手元で `npm test` / `npm run test:e2e` を実行する運用。
 - カバレッジ閾値は設けていない。まずは「ロジックにUT、画面にE2E」が揃っているかをレビューで見る。
