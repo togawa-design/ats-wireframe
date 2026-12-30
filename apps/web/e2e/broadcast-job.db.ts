@@ -128,7 +128,7 @@ async function main() {
   const { runJobStep } = await import("../src/lib/jobs/runner");
   const { createBroadcastJob } = await import("../src/lib/jobs/create");
   const { runSweep } = await import("../src/lib/jobs/sweeper");
-  const { recountBroadcast } = await import("../src/lib/jobs/broadcast-job");
+  const { recountBroadcast, stopRecipients } = await import("../src/lib/jobs/broadcast-job");
   const actions = await import("../src/app/(app)/jobs/[id]/actions");
 
   let seq = 0;
@@ -360,6 +360,18 @@ async function main() {
         job: await snapshot(j.id),
         single: { result: oneResult, paths: line.requests.map((r) => r.path), job: await snapshot(one.id) },
       };
+    },
+
+    /** 止めたとき、1 人ずつに分けてまだ送っていない行（first_attempted_at が NULL）は要確認にしない */
+    async stopSplit() {
+      const j = await makeJob(3);
+      line.handler = () => ({ status: 500 });
+      await step(j.id);
+      const one = await prisma.jobRecipient.findFirstOrThrow({ where: { job_id: j.id, status: "sending" }, select: { id: true } });
+      await prisma.jobRecipient.update({ where: { id: one.id }, data: { first_attempted_at: null, batch_size: null } });
+      await prisma.backgroundJob.update({ where: { id: j.id }, data: { status: "cancelled", lease_token: null, lease_until: null } });
+      await stopRecipients(j.id, "cancelled");
+      return { job: await snapshot(j.id) };
     },
 
     /** 送り直しの前にまとまりの人数が変わった／23 時間を超えた → 送らずに要確認 */

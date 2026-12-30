@@ -260,6 +260,10 @@ scenario("応募者の削除・30 日の明細の削除の後に数え直して�
   expect(out.after).toMatchObject({ total: 5, succeeded: 5, sentCount: 5, recipientCount: 5, rows: {} });
 });
 
+scenario("止めたとき、1 人ずつに分けてまだ送っていない相手は要確認にせず「止めた」にする", "stopSplit", (out: { job: Snapshot }) => {
+  expect(out.job).toMatchObject({ unknown: 2, skipped: 1, rows: { "unknown:stopped": 2, "skipped:cancelled": 1 } });
+});
+
 scenario("掃除役: 一時停止中の 23 時間は要確認、30 日を超えた一時停止は取り消す", "sweeper", (out: Record<"stale" | "old", Snapshot>) => {
   expect(out.stale).toMatchObject({ status: "paused", unknown: 500, rows: { "unknown:expired": 500, pending: 100 } });
   expect(out.old).toMatchObject({

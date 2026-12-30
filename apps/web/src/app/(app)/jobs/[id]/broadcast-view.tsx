@@ -29,6 +29,8 @@ type Staff = Parameters<typeof accessibleApplicantWhere>[0];
 const dateFormat = new Intl.DateTimeFormat("ja-JP", { dateStyle: "short", timeStyle: "short", timeZone: "Asia/Tokyo" });
 /** 失敗・要確認の一覧の 1 ページの人数 */
 const LIST_PAGE = 50;
+/** 一覧の人数を数える上限。これを超えたら「n 人以上」と出す（表示のたびに全件を数えない） */
+const LIST_COUNT_CAP = 1000;
 /** 対応が要る止まり方（設定の誤り）。バッジを目立たせる */
 const NEEDS_ACTION = new Set(["line_auth_error", "line_not_configured"]);
 
@@ -51,10 +53,11 @@ async function recipientList(staff: Staff, jobId: string, status: "failed" | "un
         applicant: { select: { id: true, last_name: true, first_name: true } },
       },
     }),
-    prisma.jobRecipient.count({ where }),
+    prisma.jobRecipient.count({ where, take: LIST_COUNT_CAP + 1 }),
   ]);
   const items = rows.slice(0, LIST_PAGE);
-  return { items, total, next: rows.length > LIST_PAGE ? items[items.length - 1].id : null };
+  const totalLabel = total > LIST_COUNT_CAP ? `${LIST_COUNT_CAP.toLocaleString()} 人以上` : `${total.toLocaleString()} 人`;
+  return { items, total, totalLabel, next: rows.length > LIST_PAGE ? items[items.length - 1].id : null };
 }
 
 /** 止まった理由の言葉。当月の上限は、受付済みの人がいれば「途中で止めた」に分ける */
@@ -73,13 +76,16 @@ export async function BroadcastJobView({
   job: BackgroundJob;
   query: Record<string, string | string[] | undefined>;
 }) {
-  const [broadcast, detailRows] = await Promise.all([
+  const finished = job.status === "completed" || job.status === "failed" || job.status === "cancelled";
+  const [broadcast, detailRow] = await Promise.all([
     prisma.lineBroadcast.findUnique({
       where: { job_id: job.id },
       select: { template_text: true, tag: { select: { name: true } }, sender: { select: { name: true } } },
     }),
-    // 明細はジョブが終わってから 30 日で消す。残っているかを数える（見てよい範囲に関係なく）
-    prisma.jobRecipient.count({ where: { job_id: job.id } }),
+    // 明細はジョブが終わってから 30 日で消す。終わったジョブだけ、1 行でも残っているかを見る（見てよい範囲に関係なく）
+    finished && (job.failed > 0 || job.unknown > 0)
+      ? prisma.jobRecipient.findFirst({ where: { job_id: job.id }, select: { id: true } })
+      : null,
   ]);
   const failedAfter = afterParam(query.failed_after);
   const unknownAfter = afterParam(query.unknown_after);
@@ -96,10 +102,9 @@ export async function BroadcastJobView({
   const active = job.status === "queued" || job.status === "running";
   const prepared = Boolean(cursor.done);
   const preparing = !prepared && active;
-  const finished = job.status === "completed" || job.status === "failed" || job.status === "cancelled";
   const remaining = Math.max(0, job.total - job.succeeded - job.failed - job.unknown - job.skipped);
   const reason = reasonText(job);
-  const detailsGone = finished && detailRows === 0 && (job.failed > 0 || job.unknown > 0);
+  const detailsGone = finished && detailRow === null && (job.failed > 0 || job.unknown > 0);
   const canResend = job.status === "completed" || job.status === "paused" || job.status === "failed";
   const badgeVariant = job.status === "paused" && NEEDS_ACTION.has(job.pause_reason ?? "") ? "destructive" : JOB_STATUS_BADGE[job.status];
 
@@ -276,7 +281,7 @@ export async function BroadcastJobView({
       {unknownList && unknownList.total > 0 && (
         <Card className="border-border">
           <CardHeader>
-            <h2 className="text-sm font-semibold">要確認の相手（{unknownList.total.toLocaleString()} 人）</h2>
+            <h2 className="text-sm font-semibold">要確認の相手（{unknownList.totalLabel}）</h2>
             <p className="text-sm text-muted-foreground">
               届いたか分からない相手です。二重に届かないよう、自動では送り直しません。相手に確かめてから選んでください。
               {job.status === "cancelled" && " 取り消したため、送り直しはできません。"}
@@ -342,7 +347,7 @@ export async function BroadcastJobView({
             <ListNav
               label="要確認の相手のページ送り"
               shown={unknownList.items.length}
-              total={unknownList.total}
+              total={unknownList.totalLabel}
               firstHref={unknownAfter ? pageHref("unknown_after", null) : null}
               nextHref={unknownList.next ? pageHref("unknown_after", unknownList.next) : null}
             />
@@ -353,7 +358,7 @@ export async function BroadcastJobView({
       {failedList && failedList.total > 0 && (
         <Card className="border-border">
           <CardHeader>
-            <h2 className="text-sm font-semibold">失敗した相手（{failedList.total.toLocaleString()} 人）</h2>
+            <h2 className="text-sm font-semibold">失敗した相手（{failedList.totalLabel}）</h2>
           </CardHeader>
           <CardContent className="p-0">
             <div className="overflow-x-auto">
@@ -383,7 +388,7 @@ export async function BroadcastJobView({
             <ListNav
               label="失敗した相手のページ送り"
               shown={failedList.items.length}
-              total={failedList.total}
+              total={failedList.totalLabel}
               firstHref={failedAfter ? pageHref("failed_after", null) : null}
               nextHref={failedList.next ? pageHref("failed_after", failedList.next) : null}
             />
@@ -403,7 +408,7 @@ function ListNav({
 }: {
   label: string;
   shown: number;
-  total: number;
+  total: string;
   firstHref: string | null;
   nextHref: string | null;
 }) {
@@ -412,7 +417,7 @@ function ListNav({
   return (
     <nav aria-label={label} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm">
       <p className="text-muted-foreground">
-        全 {total.toLocaleString()} 人（このページに {shown.toLocaleString()} 人）
+        全 {total}（このページに {shown.toLocaleString()} 人）
       </p>
       <div className="flex gap-2">
         {firstHref && (

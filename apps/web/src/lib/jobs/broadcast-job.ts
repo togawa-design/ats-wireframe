@@ -451,6 +451,11 @@ export async function recountBroadcast(jobId: string): Promise<Record<JobRecipie
  */
 export async function stopRecipients(jobId: string, code: "stopped" | "cancelled"): Promise<void> {
   await prisma.jobRecipient.updateMany({ where: { job_id: jobId, status: "pending" }, data: { status: "skipped", error_code: code } });
+  // 1 人ずつに分けた後、まだ 1 度も送っていない行は送っていないので「止めた」（要確認にしない）
+  await prisma.jobRecipient.updateMany({
+    where: { job_id: jobId, status: "sending", first_attempted_at: null },
+    data: { status: "skipped", error_code: code },
+  });
   await prisma.jobRecipient.updateMany({ where: { job_id: jobId, status: "sending" }, data: { status: "unknown", error_code: "stopped" } });
   await recountBroadcast(jobId);
 }
