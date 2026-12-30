@@ -2,7 +2,7 @@
 
 ## ブランチ構成
 
-- `main` — 公開用。設計ドキュメント（ルートの HTML）は main から GitHub Pages に出る。main に入れても、アプリ（apps/web・apps/rpa-worker）は自動でデプロイされない（GitHub Actions も Cloud Build のトリガーも無い）。本番へのデプロイは、小川さんの承認を得て手で行う。
+- `main` — 公開用。設計ドキュメント（ルートの HTML）は main から GitHub Pages に出る。main に入れても、アプリ（apps/web・apps/rpa-worker）は自動でデプロイされない（GitHub Actions はテストだけで、デプロイはしない。Cloud Build のトリガーも無い）。本番へのデプロイは、小川さんの承認を得て手で行う。
 - `develop` — 統合ブランチ。作業ブランチの合流先。それ自体に紐づくデプロイ環境は今はない(Git上の統合ブランチとしてのみ使う)。消さない。
 - 作業ブランチ — `develop` から切る。1作業・1ブランチ。
 

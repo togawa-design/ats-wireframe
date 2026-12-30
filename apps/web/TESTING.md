@@ -42,7 +42,14 @@ E2Eは2階層で運用する。
 - `npx prisma dev` の使い捨ての DB には pg_bigm が入らず、マイグレーションが通らないので、E2E には使えない。Docker を使う。
 - Prisma 7 は `.env` を自動で読まず、クライアントの生成も自動ではない。`npm ci` のあとや `prisma/schema.prisma` を変えたあとは、`DATABASE_URL` を設定して `npx prisma generate` を実行する（`npm run test:e2e` は前処理で生成する）。
 
+## CI（GitHub Actions）
+
+- `CI`（`.github/workflows/ci.yml`）: develop・main 宛ての PR ごとに、`apps/web` の型チェック・lint・単体テストと、`apps/rpa-worker` のビルド・単体テストを流す
+- `E2E`（`.github/workflows/e2e.yml`）: develop・main 宛ての PR で、手元の `npm run test:e2e` と同じ形（Docker の PostgreSQL・Firebase のエミュレーター・Playwright を 1 本ずつ）で流す。落ちたときはトレースなどを Actions の成果物に 7 日残す
+- どちらも md・`docs/`・ルートの HTML・`poc/` だけの変更では流さない。同じ PR で新しい実行が始まると古い実行を止める
+- E2E で押さえている業務の流れは `docs/e2e-coverage.md`
+- 必須のチェック（通らないとマージできない）にするのは、ワークフローが安定してから（kanshi に知らせる）
+
 ## 今後の課題（未着手）
 
-- CI（GitHub Actions）への組み込み。現状は手元で `npm test` / `npm run test:e2e` を実行する運用。
 - カバレッジ閾値は設けていない。まずは「ロジックにUT、画面にE2E」が揃っているかをレビューで見る。

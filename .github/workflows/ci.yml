@@ -1,0 +1,73 @@
+# PR ごとの単体テストと lint（全社のテストの決まり: T1 は UT を CI で必須。kanshi の依頼 #133）
+# 秘密は使わない。テストのデータは架空のものだけ。GitHub の標準の実行環境だけを使う（大きい実行環境は使わない）
+name: CI
+
+on:
+  pull_request:
+    branches: [develop, main]
+    # 文書だけの変更では流さない（設計書の HTML・md・docs/・検証用のフォルダ）
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - "*.html"
+      - "poc/**"
+
+# 同じ PR で新しい実行が始まったら、古い実行を止める
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+# 読み取りだけ（PR へのコメントや書き込みはしない）
+permissions:
+  contents: read
+
+jobs:
+  web:
+    name: apps/web（型・lint・単体テスト）
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: apps/web
+    env:
+      # prisma generate が設定ファイルを読むときに要るだけ。つながない
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5433/ats_e2e?schema=public
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      # 手元と同じく、依存のインストールのスクリプトは動かさない
+      - run: npm ci --ignore-scripts
+      - run: npx prisma generate
+      # Next.js のルートの型を作る（型チェックに要る）
+      - run: npx next typegen
+      - run: npx tsc --noEmit
+      - run: npm run lint
+      - run: npm test
+
+  rpa-worker:
+    name: apps/rpa-worker（ビルド・単体テスト）
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: apps/rpa-worker
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          # 本番のイメージ（Playwright の公式イメージ）の Node に合わせる
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/rpa-worker/package-lock.json
+      # 本番のイメージ（Dockerfile）と同じく npm ci。単体テストはブラウザを起動しない
+      - run: npm ci
+      - run: npm run build
+      - run: npm test

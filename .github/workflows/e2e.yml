@@ -1,0 +1,63 @@
+# E2E（全社のテストの決まり: T1 は主要な業務の流れをリリースの前に自動で流す。kanshi の依頼 #133）
+# 手元の npm run test:e2e と同じ形: docker compose で PostgreSQL（pg_bigm 入り）、Firebase のエミュレーターの中で Playwright。
+# 本番の DB・本物の LINE にはつながない（LINE のトークンは playwright.config.ts で空にしている。秘密は使わない）
+# どの業務の流れを押さえているかは docs/e2e-coverage.md
+name: E2E
+
+on:
+  pull_request:
+    # main 宛て（リリースの前）は必ず流す。develop 宛ても流す（かかる時間を見て、長すぎれば main 宛てだけにする）
+    branches: [develop, main]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - "*.html"
+      - "poc/**"
+  workflow_dispatch:
+
+concurrency:
+  group: e2e-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    name: apps/web（E2E）
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: apps/web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      # Firebase のエミュレーター（firebase-tools 16）に Java 25 以上が要る（apps/web/TESTING.md）
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "25"
+      - run: npm ci --ignore-scripts
+      - run: npx playwright install --with-deps chromium
+      # PostgreSQL を立て、マイグレーションを流し、Prisma のクライアントを作る
+      - run: npm run pretest:e2e
+      # 手元と同じく 1 本ずつ流す（同時に動かすとカンバンのドラッグなどが不安定になる）。CI では 1 回だけ再試行する
+      - name: E2E
+        env:
+          FIREBASE_AUTH_EMULATOR_HOST: localhost:9099
+          FIREBASE_STORAGE_EMULATOR_HOST: localhost:9199
+        run: npx firebase emulators:exec --project fujiarte-ats-e2e --only auth,storage "playwright test --workers=1"
+      # 落ちたときだけ、調べるための記録（トレース・画面）を残す。データは架空のもの
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-test-results
+          path: apps/web/test-results/
+          retention-days: 7
