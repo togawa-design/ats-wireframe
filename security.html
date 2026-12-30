@@ -431,7 +431,7 @@
           </tr>
         </tbody>
       </table>
-      <div class="blue-box">実装（LINE の送信・エクスポート）: 監査ログの行を数える。スタッフごとの PostgreSQL の advisory lock の中で「数える → 実行 → 監査ログを書く」を 1 つのトランザクションで行うので、同時に押しても上限を超えない。超過時はエクスポートは HTTP 429、送信は画面にメッセージを出し、構造化ログ <code>rate.limited</code> に記録する。別のサイトからのエクスポートの要求（<code>Sec-Fetch-Site: cross-site</code>）は 403 で断る。</div>
+      <div class="blue-box">実装（LINE の送信・エクスポート）: 監査ログの行を数える。スタッフごとの PostgreSQL の advisory lock の中で「数える → 実行 → 監査ログを書く」を 1 つのトランザクションで行うので、同時に押しても上限を超えない。超過時はエクスポートは HTTP 429、送信は画面にメッセージを出し、構造化ログ <code>rate.limited</code> に記録する。別のサイトからのエクスポートの要求（<code>Sec-Fetch-Site: cross-site</code>）は 403 で断り、断ったことを構造化ログ <code>permission.denied</code>（reason: <code>cross_site</code>）に記録する。</div>
     </div>
 
   </div><!-- /t-api -->
