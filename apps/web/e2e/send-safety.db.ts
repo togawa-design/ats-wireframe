@@ -16,30 +16,11 @@ require.cache[headersPath] = {
   exports: { headers: async () => new Headers(forwardedFor === null ? {} : { "x-forwarded-for": forwardedFor }) },
 } as unknown as NodeJS.Module;
 
-// アンケートの送信・リマインドを直接呼ぶための差し替え。LINE には何も送らず、呼ばれた相手を控える
-const stub = (request: string, exports: object) => {
-  const id = require.resolve(request);
-  require.cache[id] = { id, filename: id, loaded: true, exports } as unknown as NodeJS.Module;
-};
-let currentStaff: unknown = null;
-const sent: string[] = [];
-let failing = new Set<string>();
-stub("../src/lib/auth", { getCurrentStaff: async () => currentStaff });
-stub("../src/lib/line/client", {
-  sendTextMessage: async (to: string) => {
-    if (failing.has(to)) throw new Error("架空の送信の失敗");
-    sent.push(to);
-  },
-  describeLineSendError: () => "失敗",
-});
-stub("next/cache", { revalidatePath: () => {} });
-process.env.NEXT_PUBLIC_SURVEY_LIFF_ID = "e2e-liff";
-
 // 構造化ログは標準出力に出るので、控えて、結果の JSON と混ざらないようにする
 const logs: string[] = [];
 console.log = (line: unknown) => void logs.push(String(line));
 
-type Input = { run: string; mode: "rate" | "history" | "survey" | "cleanup" | "perf" | "perf-survey" | "ui-staff" | "ui-state"; recipients?: number; key?: string; access?: "both" | "sogo" };
+type Input = { run: string; mode: "rate" | "history" | "cleanup" | "perf" | "ui-staff" | "ui-state"; recipients?: number; key?: string; access?: "both" | "sogo" };
 const input = JSON.parse(process.env.SEND_SAFETY_DB!) as Input;
 const prefix = `e2e-safety-${input.run}-`;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -306,147 +287,6 @@ async function main() {
     };
   }
 
-  /** 架空の応募者 n 人（LINE 連携済み）にタグを付けて、公開中のアンケートを作る */
-  async function surveyFixture(n: number) {
-    const owner = await createStaff("admin");
-    const tag = await prisma.tag.create({ data: { name: `s${input.run}`.slice(-50), color: "#000000", created_by: owner.id } });
-    await prisma.$executeRawUnsafe(`
-      INSERT INTO "Applicant" (last_name, first_name, email, line_user_id, updated_at)
-      SELECT '架空', 's' || i, '${prefix}s' || i || '@example.com', 'U${input.run}-' || i, now()
-      FROM generate_series(1, ${n}) i`);
-    await prisma.$executeRawUnsafe(`
-      INSERT INTO "ApplicantTag" (applicant_id, tag_id)
-      SELECT id, '${tag.id}'::uuid FROM "Applicant" WHERE email LIKE '${prefix}s%'`);
-    const survey = await prisma.survey.create({ data: { title: `${prefix}survey`, questions: [], status: "published" } });
-    const form = () => {
-      const f = new FormData();
-      f.set("tag_id", tag.id);
-      return f;
-    };
-    return { owner, survey, form };
-  }
-
-  async function survey() {
-    const { sendSurvey, remindSurvey } = await import("../src/app/(app)/masters/surveys/actions");
-    const { survey, form } = await surveyFixture(20);
-    const lineId = (i: number) => `U${input.run}-${i}`;
-
-    /**
-     * 全員が「送信先を読み終えて、確保する前」で止まるように、各担当者のロックを先に取ってから呼ぶ。
-     * （同じ送信先の一覧を持った状態で、確保が並んで走る）
-     */
-    async function together<T>(call: () => Promise<T>) {
-      let calls!: Promise<T>[];
-      // 回数の制限（1 回/分）に当たらないように、毎回 5 人を新しく作る
-      const staffs: Staff[] = [];
-      for (let i = 0; i < 5; i++) staffs.push(await createStaff("recruiter"));
-      await prisma.$transaction(async (tx) => {
-        for (const s of staffs) await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`rate:line_broadcast:${s.id}`}))`;
-        calls = staffs.map((s) => {
-          // getCurrentStaff は呼び出しの最初に同期で読まれる
-          currentStaff = s;
-          return call();
-        });
-        await sleep(1500);
-      });
-      return Promise.all(calls);
-    }
-    const audits = async (kind: string) =>
-      (await prisma.auditLog.findMany({ where: { target_id: survey.id } }))
-        .map((a) => a.after_value as { kind: string; recipient_count: number })
-        .filter((v) => v.kind === kind)
-        .map((v) => v.recipient_count)
-        .sort((a, b) => a - b);
-    const summary = async (results: Awaited<ReturnType<typeof sendSurvey>>[]) => ({
-      ok: results.every((r) => r.ok),
-      totals: results.map((r) => (r.ok ? r.total : -1)).sort((a, b) => a - b),
-      sent: sent.length,
-      unique: new Set(sent).size,
-      recipients: await prisma.surveyRecipient.count({ where: { survey_id: survey.id } }),
-    });
-
-    // 1 人目と 2 人目は送信に失敗する
-    failing = new Set([lineId(1), lineId(2)]);
-    const first = await summary(await together(() => sendSurvey(survey.id, form())));
-    const firstAudits = await audits("send");
-    // 失敗した相手は確保が外れ、次の送信の対象になる
-    failing = new Set();
-    sent.length = 0;
-    currentStaff = await createStaff("recruiter");
-    const retry = await summary([await sendSurvey(survey.id, form())]);
-
-    // リマインド: 59 分前は対象外、61 分前と未実施は対象
-    const remindedAt = async (i: number, minutes: number) =>
-      prisma.surveyRecipient.updateMany({
-        where: { survey_id: survey.id, applicant: { line_user_id: lineId(i) } },
-        data: { reminded_at: new Date(Date.now() - minutes * 60_000) },
-      });
-    // 案内は 2 時間前に送った扱いにし、4 人目だけ 30 分前（案内から 1 時間たっていないので対象外）
-    await prisma.surveyRecipient.updateMany({
-      where: { survey_id: survey.id },
-      data: { sent_at: new Date(Date.now() - 120 * 60_000) },
-    });
-    await prisma.surveyRecipient.updateMany({
-      where: { survey_id: survey.id, applicant: { line_user_id: lineId(4) } },
-      data: { sent_at: new Date(Date.now() - 30 * 60_000) },
-    });
-    await remindedAt(1, 59);
-    await remindedAt(2, 61);
-    sent.length = 0;
-    failing = new Set([lineId(3)]);
-    const remind = await summary(await together(() => remindSurvey(survey.id)));
-    const remindAudits = await audits("remind");
-    const skipped = {
-      recent: !sent.includes(lineId(1)),
-      old: sent.includes(lineId(2)),
-      sentRecently: !sent.includes(lineId(4)),
-    };
-    // 失敗した相手は reminded_at が元に戻るので、すぐの再実行でその相手にだけ送られる
-    failing = new Set();
-    sent.length = 0;
-    currentStaff = await createStaff("recruiter");
-    const again = await summary([await remindSurvey(survey.id)]);
-    const failedRecipient = await prisma.surveyRecipient.findFirstOrThrow({
-      where: { survey_id: survey.id, applicant: { line_user_id: lineId(3) } },
-    });
-    const sentLogs = logs
-      .map((l) => JSON.parse(l))
-      .filter((l) => l.event === "line.sent" && l.message.startsWith("アンケートの"));
-    return {
-      first, firstAudits, retry, remind, remindAudits, skipped, again,
-      failedResent: sent.length === 1 && sent[0] === lineId(3) && failedRecipient.reminded_at !== null,
-      partial: sentLogs.filter((l) => l.reason === "partial_failure" && l.severity === "WARNING").length,
-      finished: sentLogs.length,
-    };
-  }
-
-  /** 件数の多い送信先で、確保（制限のトランザクションの中）が時間内に終わるか */
-  async function perfSurvey() {
-    const n = input.recipients ?? 10_000;
-    const { sendSurvey, remindSurvey } = await import("../src/app/(app)/masters/surveys/actions");
-    const { survey, form } = await surveyFixture(n);
-    const timed = async (f: () => Promise<unknown>) => {
-      currentStaff = await createStaff("recruiter");
-      sent.length = 0;
-      const t = performance.now();
-      try {
-        const result = await f();
-        return { ms: Math.round(performance.now() - t), result, sent: sent.length };
-      } catch (e) {
-        return { ms: Math.round(performance.now() - t), error: String((e as Error).message).slice(-400), sent: sent.length };
-      }
-    };
-    const send = await timed(() => sendSurvey(survey.id, form()));
-    // 送信が失敗しても、リマインドを同じ件数で測れるように、送信済みの記録を直接作る
-    const before = await prisma.surveyRecipient.count({ where: { survey_id: survey.id } });
-    if (before === 0) {
-      await prisma.$executeRawUnsafe(`
-        INSERT INTO "SurveyRecipient" (survey_id, applicant_id)
-        SELECT '${survey.id}'::uuid, id FROM "Applicant" WHERE email LIKE '${prefix}s%'`);
-    }
-    return { recipients: n, send, recipientsAfterSend: before, remind: await timed(() => remindSurvey(survey.id)) };
-  }
-
   /** 件数の多いデータ: 直近の 50 件の一斉送信が、それぞれ recipients 人に送った状態で計測する */
   async function perf() {
     const n = input.recipients ?? 10_000;
@@ -511,7 +351,6 @@ async function main() {
     if (input.mode === "cleanup") return { done: true, ...(await cleanup()) };
     if (input.mode === "rate") return await rate();
     if (input.mode === "history") return await history();
-    if (input.mode === "survey") return await survey();
     // 画面のテスト用の担当者を作る
     if (input.mode === "ui-staff") {
       const email = `${prefix}ui-${input.key}@fujiarte.local`;
@@ -536,7 +375,7 @@ async function main() {
       };
     }
     try {
-      return input.mode === "perf-survey" ? await perfSurvey() : await perf();
+      return await perf();
     } finally {
       await cleanup();
     }

@@ -1,4 +1,5 @@
 import type { BackgroundJobStatus } from "@/generated/prisma/client";
+import { isLineJobType } from "./line-job-types";
 
 /** 画面に出す状態の言葉 */
 export const JOB_STATUS_LABELS: Record<BackgroundJobStatus, string> = {
@@ -53,16 +54,18 @@ export function isExportExpired(expiresAt: Date | null): boolean {
 /** ジョブの種類の言葉（一覧の「内容」） */
 export function jobTypeLabel(type: string, exportLabel: string | undefined): string {
   if (type === "line_broadcast") return "LINE の一斉送信";
+  if (type === "survey_send") return "アンケートの送信";
+  if (type === "survey_remind") return "アンケートのリマインド";
   return exportLabel ?? type;
 }
 
-/** 状態の言葉。一斉送信の「作成中」は「送信中」と出す */
+/** 状態の言葉。LINE で送るジョブの「作成中」は「送信中」と出す */
 export function jobStatusLabel(type: string, status: BackgroundJobStatus): string {
-  if (type === "line_broadcast" && status === "running") return "送信中";
+  if (isLineJobType(type) && status === "running") return "送信中";
   return JOB_STATUS_LABELS[status];
 }
 
-/** 一斉送信が止まった理由（pause_reason）。次にすることが分かるように書く */
+/** LINE で送るジョブ（一斉送信・アンケート）が止まった理由（pause_reason）。次にすることが分かるように書く */
 export const BROADCAST_REASON_LABELS: Record<string, string> = {
   quota_exceeded:
     "今月の LINE の送信数の残りが、送る人数より少ないため、1 通も送らずに止めました。LINE の管理画面で上限を確かめてから再開してください。",
@@ -78,7 +81,18 @@ export const BROADCAST_REASON_LABELS: Record<string, string> = {
     "作成した人の見てよい範囲が変わったため、送信を止めました。まだ送っていなかった人には送っていません。新しく送信すると、受付済みの人にも二重に届くので、送信対象を見直してください。",
   cancelled_by_user: "取り消しました。まだ送っていなかった相手には送りません。",
   paused_too_long: "一時停止のまま 30 日を超えたため、取り消しました。",
+  survey_unavailable: "アンケートが削除されたか、下書きに戻されたため、送信を止めました。まだ送っていなかった人には送っていません。",
 };
+/**
+ * アンケートのジョブで言葉を変える理由。アンケートは送信済みの人を除いて送るので、二重に届く心配は書かない
+ */
+export const SURVEY_REASON_LABELS: Record<string, string> = {
+  scope_changed:
+    "作成した人の見てよい範囲が変わったため、送信を止めました。まだ送っていなかった人には送っていません。もう一度送ると、まだ受け付けられていない人にだけ送ります。",
+};
+export const SURVEY_FAILURE_FALLBACK =
+  "送信が進まなくなったため止めました。まだ送っていなかった人（送らなかった）には送っていません。もう一度送ると、まだ受け付けられていない人にだけ送ります。要確認の人は、下の一覧で確かめてください。";
+
 /** 上にない理由（何度も失敗した・進まなくなった）のときの言葉 */
 export const BROADCAST_FAILURE_FALLBACK =
   "送信が進まなくなったため止めました。まだ送っていなかった人（送らなかった）には送っていません。新しく送信すると、受付済みの人にも二重に届くので、送信対象を見直してください。要確認の人は、下の一覧で確かめてください。";
@@ -105,11 +119,12 @@ export const RECIPIENT_ERROR_LABELS: Record<string, string> = {
 };
 
 /** ジョブの操作を断った理由（操作の後に ?op_error= で返す） */
-export type BroadcastOpError = "rate_limited" | "not_allowed_now" | "scope_mismatch";
+export type BroadcastOpError = "rate_limited" | "not_allowed_now" | "scope_mismatch" | "survey_job_running";
 export const BROADCAST_OP_ERROR_LABELS: Record<BroadcastOpError, string> = {
   rate_limited: "短い間に続けて送信しています。1 分ほど待ってから、もう一度押してください。",
   not_allowed_now: "状態が変わったため、この操作はできませんでした。画面の今の状態を確かめてください。",
-  scope_mismatch: "あなたの見てよい範囲が、この一斉送信を作ったときの範囲と違うため、操作できません。",
+  scope_mismatch: "あなたの見てよい範囲が、この送信を作ったときの範囲と違うため、操作できません。",
+  survey_job_running: "同じアンケートの別の送信（またはリマインド）が動いているため、操作できません。終わってから、もう一度押してください。",
 };
 
 /** ジョブの操作（?op_done= で済んだことを知らせる） */

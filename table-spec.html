@@ -657,7 +657,7 @@
         </thead>
         <tbody>
           <tr><td><code>id</code></td><td>UUID</td><td>NO</td><td>gen_random_uuid()</td><td><span class="badge badge-pk">PK</span></td></tr>
-          <tr><td><code>type</code></td><td>background_job_type</td><td>NO</td><td>—</td><td><span class="badge badge-enum">ENUM</span> 'export_applicants' / 'export_offers' / 'line_broadcast'（LINE の一斉送信）</td></tr>
+          <tr><td><code>type</code></td><td>background_job_type</td><td>NO</td><td>—</td><td><span class="badge badge-enum">ENUM</span> 'export_applicants' / 'export_offers' / 'line_broadcast'（LINE の一斉送信） / 'survey_send'（アンケートの送信） / 'survey_remind'（アンケートのリマインド）。アンケートの 2 つは target_id がアンケートで、動いているジョブはアンケートと種類ごとに 1 つ</td></tr>
           <tr><td><code>status</code></td><td>background_job_status</td><td>NO</td><td>'queued'</td><td><span class="badge badge-enum">ENUM</span> 'queued' / 'running' / 'paused' / 'completed' / 'failed' / 'cancelled'</td></tr>
           <tr><td><code>created_by</code></td><td>UUID</td><td>NO</td><td>—</td><td><span class="badge badge-fk">FK</span> → <span class="fk-ref">Staff.id</span>。頼んだ人（実行のたびに権限を読み直す）</td></tr>
           <tr><td><code>idempotency_key</code></td><td>UUID</td><td>NO</td><td>—</td><td>画面の操作の ID。(created_by, idempotency_key) が一意で、同じ操作の二重の送信でジョブを 2 つ作らない</td></tr>
@@ -1386,6 +1386,31 @@
           </tbody>
         </table>
       </div>
+    </div>
+
+    <!-- SurveyRecipient -->
+    <div class="section group-e">
+      <div class="tbl-header">
+        <div class="tbl-icon">📨</div>
+        <div>
+          <div class="tbl-name">SurveyRecipient</div>
+          <div class="tbl-jp">アンケートの送信先（台帳）</div>
+        </div>
+        <div class="tbl-count">8 columns</div>
+      </div>
+      <table>
+        <thead><tr><th class="col-col">カラム名</th><th class="col-type">型</th><th class="col-null">NULL</th><th>制約・説明</th></tr></thead>
+        <tbody>
+          <tr><td><code>id</code></td><td>UUID</td><td>NO</td><td><span class="badge badge-pk">PK</span></td></tr>
+          <tr><td><code>survey_id</code></td><td>UUID</td><td>NO</td><td><span class="badge badge-fk">FK</span> → <span class="fk-ref">Survey.id</span> ON DELETE CASCADE。(survey_id, applicant_id) が一意</td></tr>
+          <tr><td><code>applicant_id</code></td><td>UUID</td><td>NO</td><td><span class="badge badge-fk">FK</span> → <span class="fk-ref">Applicant.id</span> ON DELETE CASCADE</td></tr>
+          <tr><td><code>sent_at</code></td><td>TIMESTAMP</td><td>NO</td><td>案内を送った時刻。リマインドは、ここから 1 時間たった相手だけ</td></tr>
+          <tr><td><code>reminded_at</code></td><td>TIMESTAMP</td><td>YES</td><td>最後にリマインドした時刻。リマインドのジョブが送る前に書いて相手を確保し、送れなかったら NULL に戻す</td></tr>
+          <tr><td><code>reminded_job_id</code></td><td>UUID</td><td>YES</td><td>reminded_at を書いたリマインドのジョブ。送れなかったときは、このジョブが書いた印だけを消す（後の別のジョブの印を消さない）</td></tr>
+          <tr><td><code>status</code></td><td>survey_recipient_status</td><td>NO</td><td><span class="badge badge-enum">ENUM</span> 'sending'（送信中） / 'sent'（LINE が受け付けた） / 'unknown'（届いたか分からない）。DEFAULT 'sent'（ジョブより前の行）。受け付けられなかった相手の行は消し、次の送信の対象に戻す。送信数・未回答・リマインドは 'sent' だけを数える</td></tr>
+          <tr><td><code>job_id</code></td><td>UUID</td><td>YES</td><td><span class="badge badge-fk">FK</span> → <span class="fk-ref">BackgroundJob.id</span> ON DELETE SET NULL。送ったジョブ（ADR-0003）。索引 survey_recipient_job_idx。ジョブの明細（JobRecipient）を 30 日で消しても、この行は残る</td></tr>
+        </tbody>
+      </table>
     </div>
 
     <!-- SurveyResponse / SurveyResponseItem -->

@@ -329,3 +329,134 @@ scenario("送る前に応募者が削除されても、完了したジョブに�
   expect(out.job.status).toBe("completed");
   expect(out.remaining).toBe(0);
 });
+
+type SurveyCounts = { status: string; reason: string | null; total: number; succeeded: number; failed: number; skipped: number; unknown: number };
+
+scenario("アンケートの送信・リマインドは、同時に押しても 1 つのジョブで、同じ相手に 2 回送らず、リマインドは 1 時間あける", "surveys", (out: {
+  first: { ok: number; running: number; audits: number; job: SurveyCounts; ledger: Record<string, number>; maxDelivered: number; text: boolean; lineMessages: number };
+  second: { job: SurveyCounts; ledger: Record<string, number>; delivered: string[] };
+  none: { ok: boolean; error?: string };
+  third: { ok: number; running: number; audits: number; job: SurveyCounts; skipped: Record<string, boolean>; remindText: boolean; failedCleared: boolean; sentKept: boolean };
+  fourth: { job: SurveyCounts; delivered: string[] };
+  unavailable: { unpublishBlocked: object; stillThere: boolean; job: SurveyCounts; requests: number; ledger: number; event: Log | null };
+}) => {
+  // 5 人が別々に押しても、ジョブは 1 つ（残り 4 人には動いているジョブを返す）。回数の制限の記録も 1 回
+  expect(out.first).toMatchObject({ ok: 1, running: 4, audits: 1, maxDelivered: 1, text: true, lineMessages: 0 });
+  // 20 人のうち 2 人は不正な宛先で失敗。台帳には受付済みの 18 人だけが残る
+  expect(out.first.job).toMatchObject({ status: "completed", total: 20, succeeded: 18, failed: 2 });
+  expect(out.first.ledger).toEqual({ sent: 18 });
+  // 失敗した 2 人だけが次の送信の対象
+  expect(out.second.job).toMatchObject({ status: "completed", total: 2, succeeded: 2 });
+  expect(out.second.ledger).toEqual({ sent: 20 });
+  expect(out.second.delivered).toHaveLength(2);
+  expect(out.none.ok).toBe(false);
+  // リマインドから 59 分・案内から 30 分・回答済みの 3 人を除く 17 人。うち 1 人は失敗
+  expect(out.third).toMatchObject({ ok: 1, running: 4, audits: 1, remindText: true, failedCleared: true, sentKept: true });
+  expect(out.third.job).toMatchObject({ status: "completed", total: 17, succeeded: 16, failed: 1 });
+  expect(out.third.skipped).toEqual({ recent: true, old: true, sentRecently: true, answered: true });
+  // 失敗した 1 人にだけ、すぐにやり直せる
+  expect(out.fourth.job).toMatchObject({ status: "completed", total: 1, succeeded: 1 });
+  expect(out.fourth.delivered).toHaveLength(1);
+  // 動いている間は下書きに戻せず、削除もされない。それでも下書きにされたら、送らずに止める
+  expect(out.unavailable).toMatchObject({
+    unpublishBlocked: { ok: false },
+    stillThere: true,
+    requests: 0,
+    ledger: 0,
+    job: { status: "failed", reason: "survey_unavailable" },
+    event: { event: "job.failed", severity: "WARNING", reason: "survey_unavailable" },
+  });
+});
+
+scenario("アンケートの届いたか分からない相手は、台帳に残して次の送信の対象にせず、確かめたら受付済みにできる", "surveyUnknown", (out: {
+  afterStop: { job: string; ledger: string[] };
+  blocked: string;
+  delivered: string;
+  resend: string;
+  resume: string;
+  resent: number;
+  job: string;
+  ledger: string[];
+}) => {
+  expect(out.afterStop).toEqual({ job: "failed", ledger: ["unknown", "unknown"] });
+  expect(out.blocked).toContain("送信できる相手がいません");
+  expect([out.delivered, out.resend, out.resume]).toEqual(["?op_done=mark_delivered", "?op_done=resend_unknown", "?op_done=resume"]);
+  expect(out.resent).toBe(1);
+  expect(out.job).toBe("completed");
+  expect(out.ledger).toEqual(["sent", "sent"]);
+});
+
+scenario("前のリマインドのジョブの後始末は、後のジョブが書いた reminded_at を消さない（自分の印は消す）", "surveyRemindMarks", (out: {
+  cancelled: { aPaused: object; aSwept: object; afterA: string[]; unchanged: boolean; again: string; requests: number };
+  resent: {
+    unknownMarks: string[];
+    dSent: string[];
+    redirects: string[];
+    prepared: string[];
+    dKept: boolean;
+    sentByC: string[];
+    rows: object;
+  };
+  own: { marks: string[]; rows: object };
+}) => {
+  expect(out.cancelled.aPaused).toEqual({ pending: 3 });
+  expect(out.cancelled.aSwept).toEqual({ "skipped:cancelled": 3 });
+  expect(out.cancelled).toMatchObject({ afterA: ["own", "own", "own"], unchanged: true, requests: 0 });
+  expect(out.cancelled.again).toContain("リマインドできる相手がいません");
+  expect(out.resent.unknownMarks).toEqual(["own", "own"]);
+  expect(out.resent.dSent).toEqual(["1"]);
+  expect(out.resent.redirects).toEqual(["?op_done=resend_unknown", "?op_done=resend_unknown"]);
+  // 1 人目は D の印が残り、2 人目は C 自身の印なので消えて送り直せる
+  expect(out.resent).toMatchObject({ prepared: ["own", "none"], dKept: true, sentByC: ["2"] });
+  expect(out.resent.rows).toEqual({ sent: 1, "skipped:not_eligible": 1 });
+  expect(out.own.rows).toEqual({ "skipped:cancelled": 1, "unknown:stopped": 1 });
+  expect(out.own.marks).toEqual(["none", "own"]);
+});
+
+type Takeover = { results: string[]; during: string[]; after: string[]; requests: number; maxDelivered: number; rows: object };
+
+scenario("占有を失った古い呼び出しは、新しい呼び出しが確保した台帳を消さない", "surveyClaim", (out: {
+  send: Takeover;
+  remind: Takeover;
+  taken: { sizes1: number[]; sizes: number[]; rows: object; status: string; skipped: number; others: string[] };
+}) => {
+  for (const [name, during, after] of [["send", "sending", "sent"], ["remind", "marked", "marked"]] as const) {
+    expect(out[name]).toMatchObject({ results: ["skipped", "done"], requests: 1, maxDelivered: 1 });
+    expect(out[name].during).toEqual([during, during, during]);
+    expect(out[name].after).toEqual([after, after, after]);
+    expect(out[name].rows).toEqual({ sent: 3 });
+  }
+  // ほかの送信が確保した 1 人は送らず、まとまりの人数を 2 に書き直すので、同じキーで送り直せる
+  expect(out.taken).toMatchObject({ sizes1: [2, 2], sizes: [2, 2], status: "completed", skipped: 1 });
+  expect(out.taken.rows).toEqual({ sent: 2, "skipped:not_eligible": 1 });
+  expect(out.taken.others).toEqual(["sending:other", "sent:own", "sent:own"]);
+});
+
+type Refusal = { refused: string; unchanged: { status: string; rows: object }; after: string; done: { status: string; rows: object } };
+
+scenario("同じアンケート・同じ種類の別のジョブが動いていれば、やり直し・送り直しを断る", "surveyOtherRunning", (out: {
+  retry: Refusal;
+  resend: Refusal & { delivered: string };
+  remind: { withSend: string; withRemind: string; state: { status: string; rows: object } };
+}) => {
+  expect(out.retry.refused).toBe("?op_error=survey_job_running");
+  expect(out.retry.unchanged).toEqual({ status: "completed", rows: { sent: 2, "failed:rejected": 1 } });
+  expect(out.retry.after).toBe("?op_done=retry_failed");
+  expect(out.retry.done).toEqual({ status: "completed", rows: { sent: 3 } });
+  expect(out.resend.refused).toBe("?op_error=survey_job_running");
+  expect(out.resend.unchanged).toEqual({ status: "failed", rows: { "unknown:stopped": 2 } });
+  expect(out.resend.delivered).toBe("?op_done=mark_delivered");
+  expect(out.resend.after).toBe("?op_done=resend_unknown");
+  expect(out.resend.done).toEqual({ status: "paused", rows: { pending: 1, "sent:marked_delivered": 1 } });
+  expect(out.remind.withSend).toBe("?op_done=retry_failed");
+  expect(out.remind.withRemind).toBe("?op_error=survey_job_running");
+  expect(out.remind.state).toEqual({ status: "completed", rows: { sent: 1, "failed:rejected": 1 } });
+});
+
+scenario("アンケートの削除・下書きに戻す操作は、ジョブの作成のロックを待ってから確かめる", "surveyLocked", (out: Record<
+  "remove" | "unpublish",
+  { waited: boolean; result: { ok: boolean } | null; status: string }
+>) => {
+  expect(out.remove).toMatchObject({ waited: true, status: "published" });
+  expect(out.unpublish).toMatchObject({ waited: true, status: "published", result: { ok: false } });
+});

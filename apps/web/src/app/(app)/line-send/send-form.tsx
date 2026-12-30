@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useState } from "react";
+import { startTransition, useActionState, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
@@ -40,13 +40,16 @@ export function SendForm({ tags }: { tags: Tag[] }) {
 
   return (
     <form
-      action={formAction}
       className="flex flex-col gap-4"
       onSubmit={(e) => {
+        // action= に渡すと、送った後に React がフォームを元に戻し、選んだタグの表示が「全員」に戻る（次の送信が全員宛てになる）。
+        // そのため既定の送信を止め、入力のまま自分で呼ぶ
+        e.preventDefault();
         // 送る前に確かめる（screen-spec の「送信実行」: 確認ダイアログ → 実行）
-        if (!confirm(`送信対象「${targetName}」に、LINE の一斉送信をしますか？\n送り始めた分は取り消せません（途中で止めることはできます）。`)) {
-          e.preventDefault();
-        }
+        if (!confirm(`送信対象「${targetName}」に、LINE の一斉送信をしますか？\n送り始めた分は取り消せません（途中で止めることはできます）。`)) return;
+        // 押したボタン（「それでも送信する」の confirm_duplicate）も含める
+        const formData = new FormData(e.currentTarget, (e.nativeEvent as SubmitEvent).submitter);
+        startTransition(() => formAction(formData));
       }}
     >
       <input type="hidden" name="idempotency_key" value={idempotencyKey} />

@@ -25,20 +25,21 @@ import {
 } from "@/lib/jobs/labels";
 import { canAccessBroadcastJob } from "@/lib/jobs/broadcast-access";
 import { BroadcastJobView } from "./broadcast-view";
+import { isLineJobType } from "@/lib/jobs/line-job-types";
 
 const dateFormat = new Intl.DateTimeFormat("ja-JP", { dateStyle: "short", timeStyle: "short", timeZone: "Asia/Tokyo" });
 const TTL_HOURS = EXPORT_FILE_TTL_MS / 3_600_000;
 
 /**
  * ジョブの進み具合（ADR-0003）。動いている間は 4 秒ごとに読み直す。
- * 書き出しは作成した本人だけ、一斉送信は送信履歴と同じ範囲（canAccessBroadcastJob）が見られる。
+ * 書き出しは作成した本人だけ、LINE で送るジョブ（一斉送信・アンケート）は送信履歴と同じ範囲（canAccessBroadcastJob）が見られる。
  */
 export default async function JobPage({ params, searchParams }: PageProps<"/jobs/[id]">) {
   const staff = await requireStaff();
   const { id } = await params;
   if (!isUuid(id)) notFound();
   const job = await prisma.backgroundJob.findUnique({ where: { id } });
-  if (job?.type === "line_broadcast") {
+  if (job && isLineJobType(job.type)) {
     if (!canAccessBroadcastJob(staff, job)) {
       await logPermissionDenied({ staffId: staff.id, permission: "send_line", reason: "not_owner", targetType: "/jobs" });
       notFound();

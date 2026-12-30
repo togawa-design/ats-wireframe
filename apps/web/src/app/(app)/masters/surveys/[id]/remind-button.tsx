@@ -1,35 +1,57 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { startTransition, useActionState, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
-import { remindSurvey, type SurveySendResult } from "../actions";
+import { startSurveyRemind, type SurveyStartResult } from "../actions";
 
+const initialState: SurveyStartResult | null = null;
+
+/** 未回答者へのリマインド（FR036・ADR-0003）。送るのは裏で、受け付けたら進み具合のページへ移る */
 export function RemindButton({ surveyId }: { surveyId: string }) {
   const router = useRouter();
-  const [isPending, startTransition] = useTransition();
-  const [result, setResult] = useState<SurveySendResult | null>(null);
+  const [idempotencyKey, setIdempotencyKey] = useState(() => crypto.randomUUID());
 
-  function handleClick() {
-    startTransition(async () => {
-      const res = await remindSurvey(surveyId);
-      setResult(res);
-      if (res.ok) router.refresh();
-    });
-  }
+  const [result, formAction, isPending] = useActionState(async (_: typeof initialState, formData: FormData) => {
+    const res = await startSurveyRemind(surveyId, formData);
+    if (res.ok) router.push(`/jobs/${res.jobId}`);
+    else setIdempotencyKey(crypto.randomUUID());
+    return res;
+  }, initialState);
 
   return (
-    <div className="flex items-center gap-2">
-      <Button type="button" variant="outline" size="sm" disabled={isPending} onClick={handleClick}>
-        {isPending ? "送信中..." : "未回答者にリマインドを送る"}
+    <form
+      className="flex flex-wrap items-center gap-2"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (
+          !confirm(
+            "未回答の人にリマインドを送りますか？\n案内やリマインドを送ってから 1 時間たっていない人には送りません。送り始めた分は取り消せません（途中で止めることはできます）。"
+          )
+        )
+          return;
+        const formData = new FormData(e.currentTarget);
+        startTransition(() => formAction(formData));
+      }}
+    >
+      <input type="hidden" name="idempotency_key" value={idempotencyKey} />
+      <Button type="submit" variant="outline" className="h-11 px-4" disabled={isPending}>
+        {isPending ? "受け付けています..." : "未回答者にリマインドを送る"}
       </Button>
-      {result && !result.ok && <span className="text-xs text-destructive">{result.error}</span>}
-      {result && result.ok && (
-        <span className="text-xs text-muted-foreground">
-          {result.total}件中、{result.successCount}件送信しました
-          {result.failureCount > 0 && `(失敗: ${result.failureCount}件)`}。
+      {result && !result.ok && (
+        <span role="alert" className="text-sm text-destructive">
+          {result.error}
+          {result.runningJobId && (
+            <>
+              {" "}
+              <Link href={`/jobs/${result.runningJobId}`} className="inline-block py-3 underline underline-offset-4">
+                進み具合を見る
+              </Link>
+            </>
+          )}
         </span>
       )}
-    </div>
+    </form>
   );
 }

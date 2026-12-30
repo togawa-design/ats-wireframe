@@ -8,6 +8,7 @@ import { exportDefinitionForJobType, type ExportParams, type ExportScope } from 
 import { DELETION_CLOCK_MARGIN_MS, EXPORT_FILE_TTL_MS, LEASE_MS, MAX_ATTEMPTS } from "./config";
 import { deleteExportCsv, ExportStorageNotConfigured, exportObjectPath, writeExportCsv } from "./export-storage";
 import { runBroadcastStep, stopRecipients } from "./broadcast-job";
+import { isLineJobType } from "./line-job-types";
 
 /**
  * ワーカーの 1 回の呼び出しの結果。
@@ -30,7 +31,9 @@ export type JobFailureReason =
   | "not_configured"
   | "applicant_deleted_during_export"
   | "too_many_attempts"
-  | "stalled";
+  | "stalled"
+  /** アンケートのジョブで、アンケートが消された・下書きに戻された */
+  | "survey_unavailable";
 
 /**
  * ジョブを 1 歩進める（ADR-0003 の流れ）。
@@ -60,7 +63,7 @@ export async function runJobStep(jobId: string, seq: number): Promise<StepResult
   if (leased.count === 0) return "busy";
 
   try {
-    if (job.type === "line_broadcast") {
+    if (isLineJobType(job.type)) {
       return await runBroadcastStep(job, token, {
         fail: (reason) => failJob(job, token, reason),
         retry: () => recordAttemptFailure(job, token, null),
@@ -169,7 +172,7 @@ async function hasNewDeletion(roundStart: Date, seenBefore: string[]): Promise<b
  * （残すと、掃除役が消せないファイルを 5 分ごとに消そうとして ERROR を出し続ける）。
  */
 async function failJob(job: BackgroundJob, token: string, reason: JobFailureReason): Promise<StepResult> {
-  const isExport = job.type !== "line_broadcast";
+  const isExport = !isLineJobType(job.type);
   const fileMayExist = isExport && reason !== "not_configured";
   const path = exportObjectPath(job.id);
   const updated = await prisma.backgroundJob.updateMany({
@@ -229,11 +232,16 @@ async function recordAttemptFailure(job: BackgroundJob, token: string, reason: J
 }
 
 /**
- * 利用者の権限・範囲が変わった、作成中に応募者の削除が続いた、は業務の上で起きる止め方なので WARNING にする。
+ * 利用者の権限・範囲が変わった、作成中に応募者の削除が続いた、アンケートが消された、は業務の上で起きる止め方なので WARNING にする。
  * それ以外（設定の誤り・何度も失敗した・進まなくなった）は通知が要る失敗なので ERROR
  * （kanshi の「処理の失敗」のアラートは、event のある構造化ログの ERROR 以上で通知する）。
  */
-const EXPECTED_STOPS: readonly JobFailureReason[] = ["creator_not_allowed", "scope_changed", "applicant_deleted_during_export"];
+const EXPECTED_STOPS: readonly JobFailureReason[] = [
+  "creator_not_allowed",
+  "scope_changed",
+  "applicant_deleted_during_export",
+  "survey_unavailable",
+];
 
 export async function logJobFailed(job: Pick<BackgroundJob, "id" | "type" | "created_by">, reason: JobFailureReason) {
   await logSecurityEvent({

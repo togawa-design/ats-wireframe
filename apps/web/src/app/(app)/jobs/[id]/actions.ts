@@ -15,9 +15,12 @@ import { restrictedPositionType } from "@/lib/permissions";
 import { enqueueJobStep } from "@/lib/jobs/queue";
 import type { BroadcastOp, BroadcastOpError } from "@/lib/jobs/labels";
 import { accessibleApplicantWhere } from "@/lib/applicant-access";
+import { isSurveyJobType } from "@/lib/jobs/line-job-types";
+import { lockActiveSurveyJob, markSurveyRecipientsSent, prepareSurveyResend, type SurveyJobParams } from "@/lib/jobs/survey-job";
 
 /**
- * 一斉送信のジョブの操作（ADR-0003: 一時停止・再開・取り消し・失敗した相手へのやり直し・要確認の相手の扱い）。
+ * LINE で送るジョブ（一斉送信・アンケートの送信・リマインド）の操作
+ * （ADR-0003: 一時停止・再開・取り消し・失敗した相手へのやり直し・要確認の相手の扱い）。
  * フォームから呼ぶ。結果は進み具合のページへ戻して見せる（断ったときは ?op_error=）。
  * 送ることになる操作（再開・やり直し）は一斉送信の回数の制限に数え、送らない操作は数えない（監査ログの対象を分ける）。
  */
@@ -33,11 +36,23 @@ function back(jobId: string, error?: BroadcastOpError, done?: Op): never {
 
 /** トランザクションの途中で、ジョブの状態がほかの操作で先に変わった（トランザクションごと戻す） */
 class JobChanged extends Error {}
+/** 同じアンケート・同じ種類の別のジョブが動いている（動くのは 1 つ。ADR-0003） */
+class SurveyJobRunning extends Error {}
 
-/** 回数の制限の監査ログの対象（送信履歴。一斉送信の開始と同じ枠で数える） */
-async function broadcastIdOf(tx: Prisma.TransactionClient, jobId: string): Promise<string | undefined> {
-  const broadcast = await tx.lineBroadcast.findUnique({ where: { job_id: jobId }, select: { id: true } });
-  return broadcast?.id;
+/** アンケートのジョブを動かし直す前に、同じアンケート・同じ種類の別のジョブが動いていないか確かめる */
+async function assertNoOtherSurveyJob(tx: Prisma.TransactionClient, job: { id: string; type: string; params: Prisma.JsonValue }) {
+  if (!isSurveyJobType(job.type)) return;
+  if (await lockActiveSurveyJob(tx, job.type, (job.params as SurveyJobParams).surveyId, job.id)) throw new SurveyJobRunning();
+}
+
+/** 回数の制限の監査ログの対象（一斉送信は送信履歴、アンケートはアンケート。開始と同じ枠で数える） */
+async function rateTargetOf(
+  tx: Prisma.TransactionClient,
+  job: { id: string; type: string; params: Prisma.JsonValue }
+): Promise<{ targetType: "LineBroadcast" | "Survey"; targetId: string | undefined }> {
+  if (isSurveyJobType(job.type)) return { targetType: "Survey", targetId: (job.params as SurveyJobParams).surveyId };
+  const broadcast = await tx.lineBroadcast.findUnique({ where: { job_id: job.id }, select: { id: true } });
+  return { targetType: "LineBroadcast", targetId: broadcast?.id };
 }
 
 /** 操作してよいジョブを読む。だめならページへ戻す（他人のジョブは存在しないのと同じ扱い） */
@@ -70,7 +85,7 @@ async function logOperated(staffId: string, job: { id: string; type: string }, o
     event: "job.operated",
     result: "success",
     reason: op,
-    message: "一斉送信のジョブを操作しました",
+    message: "LINE で送るジョブを操作しました",
     staffId,
     jobType: job.type,
     jobId: job.id,
@@ -79,7 +94,7 @@ async function logOperated(staffId: string, job: { id: string; type: string }, o
 
 async function enqueueOrLog(job: { id: string; type: string; created_by: string }, seq: number) {
   try {
-    await enqueueJobStep({ jobId: job.id, seq, attempt: 0, nonce: Date.now() }, "line_broadcast");
+    await enqueueJobStep({ jobId: job.id, seq, attempt: 0, nonce: Date.now() }, job.type as Parameters<typeof enqueueJobStep>[1]);
   } catch {
     await logSecurityEvent({
       event: "job.enqueue_failed",
@@ -135,9 +150,9 @@ export async function resumeBroadcast(formData: FormData) {
       });
       if (updated.count === 0) return null;
       const fresh = await tx.backgroundJob.findUnique({ where: { id: job.id }, select: { next_seq: true } });
-      return { nextSeq: fresh!.next_seq, broadcastId: await broadcastIdOf(tx, job.id) };
+      return { nextSeq: fresh!.next_seq, target: await rateTargetOf(tx, job) };
     },
-    (value) => (value ? { targetType: "LineBroadcast", targetId: value.broadcastId, afterValue: { op: "resume", job_id: job.id } } : null)
+    (value) => (value ? { ...value.target, afterValue: { op: "resume", job_id: job.id } } : null)
   );
   if (!started.ok) back(job.id, "rate_limited");
   const value = started.value;
@@ -172,7 +187,7 @@ export async function cancelBroadcast(formData: FormData) {
     event: "job.cancelled",
     result: "success",
     reason: "cancelled_by_user",
-    message: "一斉送信を取り消しました",
+    message: "LINE で送るジョブを取り消しました",
     staffId: staff.id,
     jobType: job.type,
     jobId: job.id,
@@ -189,6 +204,7 @@ export async function retryFailedRecipients(formData: FormData) {
     staff,
     RATE_RULES.lineBroadcast,
     async (tx) => {
+      await assertNoOtherSurveyJob(tx, job);
       // 先に相手を未送信に戻す。1 人もいなければ（明細を消した後など）何も変えずに断る
       const rows = await tx.jobRecipient.updateMany({
         where: { job_id: job.id, status: "failed" },
@@ -209,16 +225,17 @@ export async function retryFailedRecipients(formData: FormData) {
       });
       if (updated.count === 0) throw new JobChanged();
       const fresh = await tx.backgroundJob.findUnique({ where: { id: job.id }, select: { next_seq: true } });
-      return { nextSeq: fresh!.next_seq, count: rows.count, broadcastId: await broadcastIdOf(tx, job.id) };
+      return { nextSeq: fresh!.next_seq, count: rows.count, target: await rateTargetOf(tx, job) };
     },
-    (value) =>
-      value ? { targetType: "LineBroadcast", targetId: value.broadcastId, afterValue: { op: "retry_failed", job_id: job.id, count: value.count } } : null
+    (value) => (value ? { ...value.target, afterValue: { op: "retry_failed", job_id: job.id, count: value.count } } : null)
   ).catch((e: unknown) => {
     // ジョブの状態が先に変わった。戻した相手もトランザクションごと元に戻る
     if (e instanceof JobChanged) return { ok: true as const, value: null };
+    if (e instanceof SurveyJobRunning) return { ok: true as const, value: "survey_job_running" as const };
     throw e;
   });
   if (!started.ok) back(job.id, "rate_limited");
+  if (started.value === "survey_job_running") back(job.id, "survey_job_running");
   const value = started.value;
   if (!value) back(job.id, "not_allowed_now");
   await recountBroadcast(job.id);
@@ -255,7 +272,10 @@ export async function resolveUnknownRecipient(formData: FormData) {
           : { status: "pending", retry_key: null, batch_size: null, sent_to: null, content: null, first_attempted_at: null, error_code: null },
     });
     if (updated.count === 0) return false;
-    if (op === "mark_delivered") {
+    if (op === "mark_delivered" && isSurveyJobType(job.type)) {
+      // アンケートは台帳を受付済みにする（リマインドの対象になる）
+      await markSurveyRecipientsSent(tx, job, [row.applicant_id]);
+    } else if (op === "mark_delivered") {
       // 届いていたので、応募者の LINE の履歴にも残す（本文は送ったときのもの。multicast は差し込みのない本文）
       const broadcast = await tx.lineBroadcast.findUnique({ where: { job_id: job.id }, select: { id: true, template_text: true } });
       if (broadcast) {
@@ -273,12 +293,16 @@ export async function resolveUnknownRecipient(formData: FormData) {
         });
       }
     }
+    // リマインドは、確保のときに書いた時刻を消して送り直せるようにする（送信は台帳の行を残したまま取り直す）
+    if (op === "resend_unknown") await prepareSurveyResend(tx, job, row.applicant_id);
     if (op === "resend_unknown" && job.status === "paused") {
       // 読んだ後に取り消されていないか、トランザクションの中で確かめる
       const still = await tx.backgroundJob.updateMany({ where: { id: job.id, status: "paused" }, data: { pause_reason: job.pause_reason } });
       if (still.count === 0) throw new JobChanged();
     }
     if (op === "resend_unknown" && job.status !== "paused") {
+      // 終わったアンケートのジョブを一時停止に戻す前に、同じアンケート・同じ種類の別のジョブが動いていないか確かめる（動くのは 1 つ）
+      await assertNoOtherSurveyJob(tx, job);
       const moved = await tx.backgroundJob.updateMany({
         where: { id: job.id, status: { in: ["completed", "failed"] } },
         data: {
@@ -300,8 +324,10 @@ export async function resolveUnknownRecipient(formData: FormData) {
     return true;
   }).catch((e: unknown) => {
     if (e instanceof JobChanged) return false;
+    if (e instanceof SurveyJobRunning) return "survey_job_running" as const;
     throw e;
   });
+  if (changed === "survey_job_running") back(job.id, "survey_job_running");
   if (!changed) back(job.id, "not_allowed_now");
   await recountBroadcast(job.id);
   await logOperated(staff.id, job, op);

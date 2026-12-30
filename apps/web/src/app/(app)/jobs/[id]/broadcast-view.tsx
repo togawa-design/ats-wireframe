@@ -10,14 +10,19 @@ import { FocusOnMount } from "@/components/focus-on-mount";
 import { accessibleApplicantWhere } from "@/lib/applicant-access";
 import { isUuid } from "@/lib/uuid";
 import type { BroadcastCursor } from "@/lib/jobs/broadcast-job";
+import { isSurveyJobType } from "@/lib/jobs/line-job-types";
+import type { SurveyJobParams } from "@/lib/jobs/survey-job";
 import {
   BROADCAST_FAILURE_FALLBACK,
   BROADCAST_OP_DONE_LABELS,
   BROADCAST_OP_ERROR_LABELS,
   BROADCAST_REASON_LABELS,
   JOB_STATUS_BADGE,
+  SURVEY_FAILURE_FALLBACK,
+  SURVEY_REASON_LABELS,
   RECIPIENT_ERROR_LABELS,
   jobStatusLabel,
+  jobTypeLabel,
   type BroadcastOp,
   type BroadcastOpError,
 } from "@/lib/jobs/labels";
@@ -62,9 +67,12 @@ async function recipientList(staff: Staff, jobId: string, status: "failed" | "un
 
 /** 止まった理由の言葉。当月の上限は、受付済みの人がいれば「途中で止めた」に分ける */
 function reasonText(job: BackgroundJob): string | null {
-  if (!job.pause_reason) return job.status === "failed" ? BROADCAST_FAILURE_FALLBACK : null;
+  // アンケートは送信済みの人を除いて送るので、二重に届く心配の言葉を出さない
+  const survey = isSurveyJobType(job.type);
+  const fallback = survey ? SURVEY_FAILURE_FALLBACK : BROADCAST_FAILURE_FALLBACK;
+  if (!job.pause_reason) return job.status === "failed" ? fallback : null;
   if (job.pause_reason === "quota_exceeded" && job.succeeded > 0) return BROADCAST_REASON_LABELS.quota_exceeded_midway;
-  return BROADCAST_REASON_LABELS[job.pause_reason] ?? BROADCAST_FAILURE_FALLBACK;
+  return (survey ? SURVEY_REASON_LABELS[job.pause_reason] : undefined) ?? BROADCAST_REASON_LABELS[job.pause_reason] ?? fallback;
 }
 
 export async function BroadcastJobView({
@@ -77,11 +85,24 @@ export async function BroadcastJobView({
   query: Record<string, string | string[] | undefined>;
 }) {
   const finished = job.status === "completed" || job.status === "failed" || job.status === "cancelled";
-  const [broadcast, detailRow] = await Promise.all([
-    prisma.lineBroadcast.findUnique({
-      where: { job_id: job.id },
-      select: { template_text: true, tag: { select: { name: true } }, sender: { select: { name: true } } },
-    }),
+  const isSurvey = isSurveyJobType(job.type);
+  const surveyParams = isSurvey ? (job.params as SurveyJobParams) : null;
+  const kindName = jobTypeLabel(job.type, undefined);
+  const [broadcast, survey, detailRow] = await Promise.all([
+    isSurvey
+      ? null
+      : prisma.lineBroadcast.findUnique({
+          where: { job_id: job.id },
+          select: { template_text: true, tag: { select: { name: true } }, sender: { select: { name: true } } },
+        }),
+    // アンケートの送信・リマインドは、アンケート・送信対象のタグ・頼んだ人を出す（消えていたら出さない）
+    surveyParams
+      ? Promise.all([
+          prisma.survey.findUnique({ where: { id: surveyParams.surveyId }, select: { id: true, title: true } }),
+          surveyParams.tagId ? prisma.tag.findUnique({ where: { id: surveyParams.tagId }, select: { name: true } }) : null,
+          prisma.staff.findUnique({ where: { id: job.created_by }, select: { name: true } }),
+        ]).then(([s, tag, sender]) => ({ survey: s, tagName: tag?.name ?? null, senderName: sender?.name ?? null }))
+      : null,
     // 明細はジョブが終わってから 30 日で消す。終わったジョブだけ、1 行でも残っているかを見る（見てよい範囲に関係なく）
     finished && (job.failed > 0 || job.unknown > 0)
       ? prisma.jobRecipient.findFirst({ where: { job_id: job.id }, select: { id: true } })
@@ -124,7 +145,7 @@ export async function BroadcastJobView({
         <Link href="/jobs" className="inline-block py-3 text-sm text-muted-foreground underline-offset-4 hover:underline">
           <span aria-hidden="true">← </span>送信・書き出しの状況
         </Link>
-        <h1 className="text-lg font-bold text-foreground">LINE の一斉送信</h1>
+        <h1 className="text-lg font-bold text-foreground">{kindName}</h1>
       </div>
 
       {opError && (
@@ -205,7 +226,7 @@ export async function BroadcastJobView({
                 <input type="hidden" name="job_id" value={job.id} />
                 <ConfirmSubmit
                   className="h-11 px-4"
-                  confirmText="一斉送信を再開しますか？まだ送っていない相手に、続きから送ります。"
+                  confirmText={`${kindName}を再開しますか？まだ送っていない相手に、続きから送ります。`}
                   pendingLabel="再開しています..."
                 >
                   再開する
@@ -231,14 +252,14 @@ export async function BroadcastJobView({
                 <ConfirmSubmit
                   variant="outline"
                   className="h-11 px-4 text-destructive hover:text-destructive"
-                  confirmText="一斉送信を取り消しますか？まだ送っていない相手には送りません。取り消すと元に戻せません。"
+                  confirmText={`${kindName}を取り消しますか？まだ送っていない相手には送りません。取り消すと元に戻せません。`}
                   pendingLabel="取り消しています..."
                 >
                   取り消す
                 </ConfirmSubmit>
               </form>
             )}
-            {(job.status === "failed" || job.status === "cancelled") && (
+            {(job.status === "failed" || job.status === "cancelled") && !isSurvey && (
               <Link href="/line-send" className="inline-block py-3 text-sm text-primary underline-offset-4 hover:underline">
                 LINE 送信の画面へ
               </Link>
@@ -246,12 +267,41 @@ export async function BroadcastJobView({
           </div>
 
           <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-1 text-muted-foreground">
-            <dt>送信対象</dt>
-            <dd>{broadcast?.tag?.name ?? "全員(新卒・LINE連携済み)"}</dd>
-            {broadcast && (
+            {survey && (
+              <>
+                <dt>アンケート</dt>
+                <dd className="min-w-0 break-words">
+                  {survey.survey ? (
+                    <Link href={`/masters/surveys/${survey.survey.id}`} className="inline-block py-3 text-primary underline-offset-4 hover:underline">
+                      {survey.survey.title}
+                    </Link>
+                  ) : (
+                    "（削除されたアンケート）"
+                  )}
+                </dd>
+              </>
+            )}
+            {job.type === "survey_remind" ? (
+              <>
+                <dt>送信対象</dt>
+                <dd>案内を受け付けた未回答の人</dd>
+              </>
+            ) : (
+              <>
+                <dt>送信対象</dt>
+                <dd>
+                  {survey
+                    ? surveyParams?.tagId
+                      ? (survey.tagName ?? "（削除されたタグ）")
+                      : "全員(新卒・LINE連携済み・未送信)"
+                    : (broadcast?.tag?.name ?? "全員(新卒・LINE連携済み)")}
+                </dd>
+              </>
+            )}
+            {(broadcast || survey?.senderName) && (
               <>
                 <dt>送った人</dt>
-                <dd>{broadcast.sender.name}</dd>
+                <dd>{broadcast ? broadcast.sender.name : survey?.senderName}</dd>
               </>
             )}
             <dt>頼んだ日時</dt>
