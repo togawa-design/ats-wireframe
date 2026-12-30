@@ -17,7 +17,11 @@ export async function GET(request: Request) {
   }
 
   // 別のサイトからの移動では書き出さない（回数の枠を減らされない・本人の名前で記録されない）
-  if (isCrossSiteRequest(request)) return NextResponse.json({ error: "この画面から書き出してください" }, { status: 403 });
+  if (isCrossSiteRequest(request)) {
+    // ログイン中の担当者のブラウザを使った不正な要求の兆しなので、記録する（監視で受ける）
+    await logPermissionDenied({ staffId: staff.id, permission: "export", reason: "cross_site", targetType: "/api/export/offers" });
+    return NextResponse.json({ error: "この画面から書き出してください" }, { status: 403 });
+  }
   // 回数の制限（1 時間に 10 回）を確かめ、書き出す前に監査ログを書く
   const started = await withRateLimit(staff, RATE_RULES.export, async () => null, () => ({ targetType: "offers" }));
   if (!started.ok) return NextResponse.json({ error: RATE_LIMIT_MESSAGE.export }, { status: 429 });

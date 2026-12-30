@@ -136,6 +136,20 @@ describe("outsideBusinessHours", () => {
   });
 });
 
+describe("succeeded / failed", () => {
+  it("件数は数値の項目として出す（0 も省かない）。指定しないログには出さない", async () => {
+    await mockHeaders([]);
+    const log = captureLog();
+
+    await logSecurityEvent({ event: "line.sent", result: "success", message: "m", succeeded: 3, failed: 0 });
+    expect(log.lastLine()).toMatchObject({ event: "line.sent", succeeded: 3, failed: 0 });
+
+    await logSecurityEvent({ event: "auth.login", result: "success", message: "m" });
+    expect(log.lastLine()).not.toHaveProperty("succeeded");
+    expect(log.lastLine()).not.toHaveProperty("failed");
+  });
+});
+
 describe("logAuthFailed / logPermissionDenied", () => {
   it("auth.failed に理由を付けて出す", async () => {
     await mockHeaders([]);
@@ -164,5 +178,14 @@ describe("logAuthFailed / logPermissionDenied", () => {
       targetType: "/users",
       uid: hashId("staff-1"),
     });
+  });
+
+  it("permission.denied に理由（cross_site など）を付けられる", async () => {
+    await mockHeaders([]);
+    const log = captureLog();
+
+    await logPermissionDenied({ staffId: "staff-1", permission: "export", reason: "cross_site", targetType: "/api/export/offers" });
+
+    expect(log.lastLine()).toMatchObject({ event: "permission.denied", permission: "export", reason: "cross_site" });
   });
 });

@@ -202,19 +202,6 @@ describe("GET /api/export/applicants の回数の制限", () => {
 });
 
 describe("GET /api/export/applicants の別サイトからの要求", () => {
-  it("Sec-Fetch-Site が cross-site なら 403 で、書き出さず記録もしない", async () => {
-    vi.clearAllMocks();
-    vi.mocked(getCurrentStaff).mockResolvedValue({ id: "staff-1", role: "admin" } as never);
-
-    const res = await GET(new Request("http://localhost/api/export/applicants", { headers: { "sec-fetch-site": "cross-site" } }));
-
-    expect(res.status).toBe(403);
-    expect(iterateApplicantsForExport).not.toHaveBeenCalled();
-    expect(recordAuditLog).not.toHaveBeenCalled();
-  });
-});
-
-describe("GET /api/export/applicants の別サイトからの要求", () => {
   const get = (site?: string) => {
     const init = site ? { headers: { "sec-fetch-site": site } } : {};
     return GET(new Request("http://localhost/api/export/applicants", init));
@@ -226,7 +213,7 @@ describe("GET /api/export/applicants の別サイトからの要求", () => {
     vi.mocked(iterateApplicantsForExport).mockImplementation(async function* () {});
   });
 
-  it("cross-site は 403。回数を使わず、記録せず、データを読まない", async () => {
+  it("cross-site は 403。回数を使わず、監査ログを書かず、データを読まない。permission.denied（cross_site）は出す", async () => {
     const { withRateLimit } = await import("@/lib/rate-limit");
 
     const res = await get("cross-site");
@@ -236,9 +223,16 @@ describe("GET /api/export/applicants の別サイトからの要求", () => {
     expect(withRateLimit).not.toHaveBeenCalled();
     expect(recordAuditLog).not.toHaveBeenCalled();
     expect(iterateApplicantsForExport).not.toHaveBeenCalled();
+    expect(logPermissionDenied).toHaveBeenCalledWith({
+      staffId: "staff-1",
+      permission: "export",
+      reason: "cross_site",
+      targetType: "/api/export/applicants",
+    });
   });
 
   it.each(["same-origin", "same-site", "none", undefined])("Sec-Fetch-Site が %s なら書き出す", async (site) => {
     expect((await get(site)).status).toBe(200);
+    expect(logPermissionDenied).not.toHaveBeenCalled();
   });
 });

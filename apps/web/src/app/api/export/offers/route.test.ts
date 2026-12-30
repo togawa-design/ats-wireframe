@@ -181,7 +181,7 @@ describe("GET /api/export/offers の別サイトからの要求", () => {
     vi.mocked(iterateOfferAndAcceptanceSelections).mockImplementation(async function* () {});
   });
 
-  it("cross-site は 403。回数を使わず、記録せず、データを読まない", async () => {
+  it("cross-site は 403。回数を使わず、監査ログを書かず、データを読まない。permission.denied（cross_site）は出す", async () => {
     const { withRateLimit } = await import("@/lib/rate-limit");
 
     const res = await get("cross-site");
@@ -191,9 +191,16 @@ describe("GET /api/export/offers の別サイトからの要求", () => {
     expect(withRateLimit).not.toHaveBeenCalled();
     expect(recordAuditLog).not.toHaveBeenCalled();
     expect(iterateOfferAndAcceptanceSelections).not.toHaveBeenCalled();
+    expect(logPermissionDenied).toHaveBeenCalledWith({
+      staffId: "staff-1",
+      permission: "export",
+      reason: "cross_site",
+      targetType: "/api/export/offers",
+    });
   });
 
   it.each(["same-origin", "same-site", "none", undefined])("Sec-Fetch-Site が %s なら書き出す", async (site) => {
     expect((await get(site)).status).toBe(200);
+    expect(logPermissionDenied).not.toHaveBeenCalled();
   });
 });

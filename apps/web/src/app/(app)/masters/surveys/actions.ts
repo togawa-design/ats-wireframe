@@ -23,6 +23,8 @@ async function logSendFinished(staffId: string, surveyId: string, kind: "send" |
     staffId,
     targetType: "Survey",
     targetId: surveyId,
+    succeeded,
+    failed,
   });
 }
 
