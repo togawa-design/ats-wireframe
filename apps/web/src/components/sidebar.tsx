@@ -62,7 +62,7 @@ const SECTIONS: NavSection[] = [
     items: [
       { icon: "📄", label: "書類管理" },
       { href: "/analytics", icon: "📈", label: "分析・レポート" },
-      { href: "/jobs", icon: "⏳", label: "書き出しの状況", roles: ["admin", "recruiter"] },
+      { href: "/jobs", icon: "⏳", label: "送信・書き出しの状況", roles: ["admin", "recruiter"] },
     ],
   },
   {

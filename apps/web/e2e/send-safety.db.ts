@@ -256,15 +256,23 @@ async function main() {
       );
     }
     for (const [i, broadcast] of broadcasts.entries()) {
-      // 4 番目は送信先なし。3 番目は同じ人に 2 通
-      const targets = i === 3 ? [] : i === 2 ? [...applicants, applicants[6]] : applicants.slice(i);
+      // 4 番目は送信先なし
+      const targets = i === 3 ? [] : applicants.slice(i);
       if (targets.length) {
         await prisma.lineMessage.createMany({
           data: targets.map((a) => ({ applicant_id: a.id, broadcast_id: broadcast.id, direction: "outbound" as const })),
         });
       }
     }
-    // 一斉送信でないメッセージは数えない
+    // 1 回の一斉送信で同じ人に 2 通は、DB が受け付けない（ADR-0003。linemsg_broadcast_applicant_key）
+    const duplicateRejected = await prisma.lineMessage
+      .create({ data: { applicant_id: applicants[6].id, broadcast_id: broadcasts[2].id, direction: "outbound" } })
+      .then(
+        () => false,
+        (e: { code?: string }) => e.code === "P2002"
+      );
+    // 一斉送信でないメッセージは数えない（同じ人に何通あってもよい）
+    await prisma.lineMessage.create({ data: { applicant_id: applicants[6].id, direction: "outbound" } });
     await prisma.lineMessage.create({ data: { applicant_id: applicants[6].id, direction: "outbound" } });
 
     // 以前の数え方（送信先の明細を読んで、アプリで比べる）
@@ -289,6 +297,7 @@ async function main() {
       foreign[name] = items.length - visible[name].length;
     }
     return {
+      duplicateRejected,
       old,
       current: all.map((h) => [h.id, h.openedCount]),
       opened: Object.fromEntries(all.filter((h) => h.templateText.startsWith(prefix)).map((h) => [h.templateText.slice(prefix.length), h.openedCount])),
@@ -510,6 +519,13 @@ async function main() {
         data: { name: `架空${input.key}`, email, google_id: `pending:${prefix}ui-${input.key}`, role: "recruiter", position_type_access: input.access ?? "both" },
       });
       return { email };
+    }
+    // 一斉送信の相手（架空。LINE の ID も架空で、E2E には本物のチャネルが無い）
+    if (input.mode === "ui-line-target") {
+      await prisma.applicant.create({
+        data: { last_name: "架空", first_name: "送信先", email: `${prefix}line-target@example.com`, line_user_id: `U${input.run}target` },
+      });
+      return { done: true };
     }
     if (input.mode === "ui-state") {
       const staff = await prisma.staff.findUniqueOrThrow({ where: { email: `${prefix}ui-${input.key}@fujiarte.local` } });

@@ -35,7 +35,13 @@ const job = (extra: object = {}) => ({
 });
 const events = () => vi.mocked(logSecurityEvent).mock.calls.map(([e]) => e);
 const setup = (stalled: object[], expired: object[] = []) => {
-  db.backgroundJob.findMany.mockResolvedValueOnce(stalled as never).mockResolvedValueOnce(expired as never);
+  // 3 つ目・4 つ目は一斉送信の後片付け（一時停止中・明細の期限切れ）。ここでは無し
+  db.backgroundJob.findMany
+    .mockResolvedValueOnce(stalled as never)
+    .mockResolvedValueOnce(expired as never)
+    .mockResolvedValueOnce([] as never)
+    .mockResolvedValueOnce([] as never)
+    .mockResolvedValueOnce([] as never);
 };
 
 beforeEach(() => {
@@ -64,23 +70,23 @@ describe("runSweep の止まったジョブ", () => {
   it("占有が切れた running は回数を進めて積み直し、job.stalled（lease_expired）", async () => {
     setup([job({ attempts: 1, next_seq: 2 })]);
 
-    await expect(runSweep(now)).resolves.toEqual({ resumed: 1, failed: 0, filesDeleted: 0 });
+    await expect(runSweep(now)).resolves.toEqual({ resumed: 1, failed: 0, filesDeleted: 0, cancelled: 0, recipientsDeleted: 0 });
 
     expect(db.backgroundJob.updateMany).toHaveBeenCalledWith({ where: { id: "job-1", updated_at: updatedAt }, data: { attempts: 2 } });
-    expect(enqueueJobStep).toHaveBeenCalledWith({ jobId: "job-1", seq: 2, attempt: 2 });
+    expect(enqueueJobStep).toHaveBeenCalledWith({ jobId: "job-1", seq: 2, attempt: 2 }, "export_offers");
     expect(events()[0]).toMatchObject({ event: "job.stalled", reason: "lease_expired", jobId: "job-1" });
   });
 
   it("順番待ち（queued）は回数を進めずに積み直す。タスクの名前が重ならないよう時刻を付ける", async () => {
     setup([job({ status: "queued", attempts: MAX_ATTEMPTS - 1, next_seq: 0 })]);
 
-    await expect(runSweep(now)).resolves.toEqual({ resumed: 1, failed: 0, filesDeleted: 0 });
+    await expect(runSweep(now)).resolves.toEqual({ resumed: 1, failed: 0, filesDeleted: 0, cancelled: 0, recipientsDeleted: 0 });
 
     expect(db.backgroundJob.updateMany).toHaveBeenCalledWith({
       where: { id: "job-1", updated_at: updatedAt },
       data: { attempts: MAX_ATTEMPTS - 1 },
     });
-    expect(enqueueJobStep).toHaveBeenCalledWith({ jobId: "job-1", seq: 0, attempt: MAX_ATTEMPTS - 1, nonce: now.getTime() });
+    expect(enqueueJobStep).toHaveBeenCalledWith({ jobId: "job-1", seq: 0, attempt: MAX_ATTEMPTS - 1, nonce: now.getTime() }, "export_offers");
     expect(events()[0]).toMatchObject({ event: "job.stalled", reason: "not_started" });
   });
 
@@ -95,7 +101,7 @@ describe("runSweep の止まったジョブ", () => {
     setup([job()]);
     db.backgroundJob.updateMany.mockResolvedValue({ count: 0 });
 
-    await expect(runSweep(now)).resolves.toEqual({ resumed: 0, failed: 0, filesDeleted: 0 });
+    await expect(runSweep(now)).resolves.toEqual({ resumed: 0, failed: 0, filesDeleted: 0, cancelled: 0, recipientsDeleted: 0 });
     expect(enqueueJobStep).not.toHaveBeenCalled();
   });
 
@@ -116,7 +122,7 @@ describe("runSweep の止まったジョブ", () => {
   it("回数の上限に達したら failed（stalled）にして、ファイルを消し、積まない", async () => {
     setup([job({ attempts: MAX_ATTEMPTS - 1, file_path: "exports/job-1.csv" })]);
 
-    await expect(runSweep(now)).resolves.toEqual({ resumed: 0, failed: 1, filesDeleted: 0 });
+    await expect(runSweep(now)).resolves.toEqual({ resumed: 0, failed: 1, filesDeleted: 0, cancelled: 0, recipientsDeleted: 0 });
 
     expect(db.backgroundJob.updateMany.mock.calls[0][0]).toEqual({
       where: { id: "job-1", updated_at: updatedAt },
@@ -142,7 +148,7 @@ describe("runSweep のファイルの後片付け", () => {
   it("期限切れと、失敗・取り消しで残ったファイルを消して、パスを外す", async () => {
     setup([], [left("job-9")]);
 
-    await expect(runSweep(now)).resolves.toEqual({ resumed: 0, failed: 0, filesDeleted: 1 });
+    await expect(runSweep(now)).resolves.toEqual({ resumed: 0, failed: 0, filesDeleted: 1, cancelled: 0, recipientsDeleted: 0 });
 
     expect(db.backgroundJob.findMany.mock.calls[1][0]).toMatchObject({
       where: { file_path: { not: null }, OR: [{ expires_at: { lt: now } }, { status: { in: ["failed", "cancelled"] } }] },

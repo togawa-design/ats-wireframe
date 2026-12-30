@@ -5,6 +5,8 @@
 export async function register() {
   if (process.env.NEXT_RUNTIME !== "nodejs") return;
   const { queueMode } = await import("@/lib/jobs/config");
-  // 選べない組み合わせなら、ここで例外になって起動が止まる
+  const { lineApiBaseUrl } = await import("@/lib/line/broadcast-api");
+  // 選べない組み合わせなら、ここで例外になって起動が止まる（偽の LINE の API に向ける設定も、本番では止める）
   queueMode();
+  lineApiBaseUrl();
 }

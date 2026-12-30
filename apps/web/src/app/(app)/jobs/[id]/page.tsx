@@ -23,16 +23,28 @@ import {
   JOB_STATUS_LABELS,
   type DownloadError,
 } from "@/lib/jobs/labels";
+import { canAccessBroadcastJob } from "@/lib/jobs/broadcast-access";
+import { BroadcastJobView } from "./broadcast-view";
 
 const dateFormat = new Intl.DateTimeFormat("ja-JP", { dateStyle: "short", timeStyle: "short", timeZone: "Asia/Tokyo" });
 const TTL_HOURS = EXPORT_FILE_TTL_MS / 3_600_000;
 
-/** 書き出しのジョブの進み具合（ADR-0003）。作成した本人だけが見られる。動いている間は 4 秒ごとに読み直す */
+/**
+ * ジョブの進み具合（ADR-0003）。動いている間は 4 秒ごとに読み直す。
+ * 書き出しは作成した本人だけ、一斉送信は送信履歴と同じ範囲（canAccessBroadcastJob）が見られる。
+ */
 export default async function JobPage({ params, searchParams }: PageProps<"/jobs/[id]">) {
   const staff = await requireStaff();
   const { id } = await params;
   if (!isUuid(id)) notFound();
   const job = await prisma.backgroundJob.findUnique({ where: { id } });
+  if (job?.type === "line_broadcast") {
+    if (!canAccessBroadcastJob(staff, job)) {
+      await logPermissionDenied({ staffId: staff.id, permission: "send_line", reason: "not_owner", targetType: "/jobs" });
+      notFound();
+    }
+    return <BroadcastJobView staff={staff} job={job} query={await searchParams} />;
+  }
   if (job && job.created_by !== staff.id) {
     // 他人のジョブは、存在しないジョブと同じ扱い（記録だけ残す）
     await logPermissionDenied({ staffId: staff.id, permission: "export", reason: "not_owner", targetType: "/jobs" });
@@ -57,7 +69,7 @@ export default async function JobPage({ params, searchParams }: PageProps<"/jobs
       <AutoRefresh active={active} />
       <div>
         <Link href="/jobs" className="inline-block py-3 text-sm text-muted-foreground underline-offset-4 hover:underline">
-          <span aria-hidden="true">← </span>書き出しの状況
+          <span aria-hidden="true">← </span>送信・書き出しの状況
         </Link>
         <h1 className="text-lg font-bold text-foreground">{definition?.label ?? "書き出し"}</h1>
       </div>

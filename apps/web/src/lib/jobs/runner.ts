@@ -7,6 +7,7 @@ import { logSecurityEvent } from "@/lib/security-log";
 import { exportDefinitionForJobType, type ExportParams, type ExportScope } from "@/lib/export/definitions";
 import { DELETION_CLOCK_MARGIN_MS, EXPORT_FILE_TTL_MS, LEASE_MS, MAX_ATTEMPTS } from "./config";
 import { deleteExportCsv, ExportStorageNotConfigured, exportObjectPath, writeExportCsv } from "./export-storage";
+import { runBroadcastStep, stopRecipients } from "./broadcast-job";
 
 /**
  * ワーカーの 1 回の呼び出しの結果。
@@ -59,8 +60,13 @@ export async function runJobStep(jobId: string, seq: number): Promise<StepResult
   if (leased.count === 0) return "busy";
 
   try {
-    const outcome = await runExportStep(job, token);
-    return outcome;
+    if (job.type === "line_broadcast") {
+      return await runBroadcastStep(job, token, {
+        fail: (reason) => failJob(job, token, reason),
+        retry: () => recordAttemptFailure(job, token, null),
+      });
+    }
+    return await runExportStep(job, token);
   } catch (e) {
     return recordAttemptFailure(job, token, e instanceof ExportStorageNotConfigured ? "not_configured" : null);
   }
@@ -155,13 +161,16 @@ async function hasNewDeletion(roundStart: Date, seenBefore: string[]): Promise<b
 }
 
 /**
- * ジョブを失敗で終える。ファイルは消し、消せたときだけ file_path を NULL にする
+ * ジョブを失敗で終える。
+ * 一斉送信: 未送信の相手は送らず（対象外）、送ったかもしれない相手は要確認にする。
+ * 書き出し: ファイルは消し、消せたときだけ file_path を NULL にする
  * （消せなければ file_path を残し、掃除役が消し直す。個人情報のファイルを行き場なく残さない）。
  * 保存先の設定がない（not_configured）ときはファイルを書けていないので、パスを残さない
  * （残すと、掃除役が消せないファイルを 5 分ごとに消そうとして ERROR を出し続ける）。
  */
 async function failJob(job: BackgroundJob, token: string, reason: JobFailureReason): Promise<StepResult> {
-  const fileMayExist = reason !== "not_configured";
+  const isExport = job.type !== "line_broadcast";
+  const fileMayExist = isExport && reason !== "not_configured";
   const path = exportObjectPath(job.id);
   const updated = await prisma.backgroundJob.updateMany({
     where: { id: job.id, lease_token: token },
@@ -177,6 +186,7 @@ async function failJob(job: BackgroundJob, token: string, reason: JobFailureReas
   });
   if (updated.count > 0) {
     if (fileMayExist) await removeExportFile(job, path);
+    if (!isExport) await stopRecipients(job.id, "stopped");
     await logJobFailed(job, reason);
   }
   return "skipped";
@@ -206,7 +216,10 @@ export async function removeExportFile(job: Pick<BackgroundJob, "id" | "type" | 
 /** 例外で終わった呼び出し。回数を数え、上限までは再試行させる */
 async function recordAttemptFailure(job: BackgroundJob, token: string, reason: JobFailureReason | null): Promise<StepResult> {
   if (reason) return failJob(job, token, reason);
-  const attempts = job.attempts + 1;
+  // 回数は DB から読み直す（一斉送信は、進んだら途中で 0 に戻すので、読み込んだときの値は古い）
+  const current = await prisma.backgroundJob.findFirst({ where: { id: job.id, lease_token: token }, select: { attempts: true } });
+  if (!current) return "skipped";
+  const attempts = current.attempts + 1;
   if (attempts >= MAX_ATTEMPTS) return failJob(job, token, "too_many_attempts");
   await prisma.backgroundJob.updateMany({
     where: { id: job.id, lease_token: token },

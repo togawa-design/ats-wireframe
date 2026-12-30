@@ -1,5 +1,6 @@
 import "server-only";
 import { GoogleAuth } from "google-auth-library";
+import type { BackgroundJobType } from "@/generated/prisma/client";
 import { jobsEnv, MAX_ATTEMPTS, queueMode } from "./config";
 
 /** タスクが運ぶ値。ID と通し番号だけ（個人情報を入れない。ADR-0003） */
@@ -9,12 +10,12 @@ export type JobTask = { jobId: string; seq: number; attempt: number; nonce?: num
  * ジョブの次の一歩をキューに積む。本番は Cloud Tasks、手元・E2E はワーカーの処理を同じプロセスで直接呼ぶ。
  * 失敗したら例外（呼び出し側で job.enqueue_failed を出す。掃除役があとで積み直す）。
  */
-export async function enqueueJobStep(task: JobTask): Promise<void> {
+export async function enqueueJobStep(task: JobTask, jobType?: BackgroundJobType): Promise<void> {
   if (queueMode() === "direct") {
     runDirect(task);
     return;
   }
-  await createCloudTask(task);
+  await createCloudTask(task, jobType === "line_broadcast" ? "JOBS_LINE_QUEUE" : "JOBS_EXPORT_QUEUE");
 }
 
 /**
@@ -40,8 +41,9 @@ let auth: GoogleAuth | null = null;
  * （同じ一歩を 2 回積んでも、2 つ目は ALREADY_EXISTS で作られない）。
  * 呼び先には、呼び出し専用のサービスアカウントの OIDC トークンを付けさせる。
  */
-async function createCloudTask(task: JobTask): Promise<void> {
-  const queue = jobsEnv("JOBS_EXPORT_QUEUE");
+async function createCloudTask(task: JobTask, queueEnv: "JOBS_EXPORT_QUEUE" | "JOBS_LINE_QUEUE"): Promise<void> {
+  // 送信と書き出しはキューを分ける（流量と同時実行数を別に決める。ADR-0003 の影響）
+  const queue = jobsEnv(queueEnv);
   const url = jobsEnv("JOBS_WORKER_URL");
   const serviceAccountEmail = jobsEnv("JOBS_INVOKER_SERVICE_ACCOUNT");
   const audience = jobsEnv("JOBS_OIDC_AUDIENCE");

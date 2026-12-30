@@ -49,7 +49,7 @@ describe("createExportJob", () => {
       targetId: "job-1",
       afterValue: { kind: "job" },
     });
-    expect(enqueueJobStep).toHaveBeenCalledWith({ jobId: "job-1", seq: 0, attempt: 0 });
+    expect(enqueueJobStep).toHaveBeenCalledWith({ jobId: "job-1", seq: 0, attempt: 0 }, "export_applicants");
   });
 
   it("同じ操作の ID なら同じジョブを返す（回数を使わず、作らず、積まない）", async () => {
