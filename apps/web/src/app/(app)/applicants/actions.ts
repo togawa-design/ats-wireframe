@@ -8,6 +8,7 @@ import { auditLogData, logAuditEvent } from "@/lib/audit-log";
 import { getCurrentStaff } from "@/lib/auth";
 import { assertCanManage, canAccessPositionType } from "@/lib/permissions";
 import { deleteApplicantFiles } from "@/lib/firebase/storage";
+import { purgeExportFiles } from "@/lib/jobs/sweeper";
 import { logPermissionDenied, logSecurityEvent } from "@/lib/security-log";
 import { createDefaultSelection } from "@/lib/selection";
 import type { ApplicantType, HireType, PositionType } from "@/generated/prisma/client";
@@ -97,6 +98,22 @@ export async function deleteApplicant(id: string) {
       severity: "ERROR",
       reason: "file_cleanup_failed",
       message: "応募者は削除したが、書類のファイルを消せませんでした（手で消す必要あり）",
+      staffId: staff.id,
+      targetType: "Applicant",
+      targetId: id,
+    });
+  }
+  // 裏で作った書き出しのファイルに、消した人が残らないようにすべて消す（ADR-0003）。
+  // 作成中のものは、作り終えたときに削除を確かめて作り直す
+  try {
+    await purgeExportFiles();
+  } catch {
+    await logSecurityEvent({
+      event: "applicant.deleted",
+      result: "failure",
+      severity: "ERROR",
+      reason: "export_cleanup_failed",
+      message: "応募者は削除したが、書き出しのファイルを消せませんでした（手で消す必要あり）",
       staffId: staff.id,
       targetType: "Applicant",
       targetId: id,

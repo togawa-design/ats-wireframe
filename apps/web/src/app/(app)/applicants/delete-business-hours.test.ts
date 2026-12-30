@@ -12,6 +12,7 @@ vi.mock("@/lib/prisma", () => ({
 }));
 vi.mock("@/lib/auth", () => ({ getCurrentStaff: vi.fn() }));
 vi.mock("@/lib/firebase/storage", () => ({ deleteApplicantFiles: vi.fn() }));
+vi.mock("@/lib/jobs/sweeper", () => ({ purgeExportFiles: vi.fn() }));
 vi.mock("next/headers", () => ({ headers: vi.fn(async () => new Map()) }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 

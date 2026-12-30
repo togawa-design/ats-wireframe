@@ -39,7 +39,13 @@ export type SecurityEvent =
   | "applicant.edited"
   | "applicant.deleted"
   // 設定の変更
-  | "settings.business_hours_changed";
+  | "settings.business_hours_changed"
+  // 裏で動かす処理（ADR-0003）
+  | "job.finished"
+  | "job.failed"
+  | "job.stalled"
+  | "job.enqueue_failed"
+  | "job.sweeper_ran";
 
 export type SecurityLogEntry = {
   event: SecurityEvent;
@@ -62,6 +68,10 @@ export type SecurityLogEntry = {
   /** 送信などをまとめて行ったときの成功・失敗の件数（失敗の割合で通知できるように、文とは別に出す） */
   succeeded?: number;
   failed?: number;
+  /** 裏で動かす処理の種類・ID・対象の件数（ADR-0003 の監視の項目） */
+  jobType?: string;
+  jobId?: string;
+  total?: number;
 };
 
 /** 利用者の ID を、照合はできるが元に戻せない値にする（ルール §3.2 の「uid（ハッシュ可）」）。 */
@@ -100,6 +110,9 @@ export async function logSecurityEvent(entry: SecurityLogEntry): Promise<void> {
       outsideBusinessHours: entry.outsideBusinessHours,
       succeeded: entry.succeeded,
       failed: entry.failed,
+      jobType: entry.jobType,
+      jobId: entry.jobId,
+      total: entry.total,
       requestId,
       ip,
     };

@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { randomUUID } from "node:crypto";
 import { redirect } from "next/navigation";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -15,6 +16,8 @@ import {
 } from "@/components/ui/table";
 import { pageHref, parseCursor, splitPage } from "@/lib/pagination";
 import { PageNav } from "@/components/page-nav";
+import { ExportForm } from "@/components/export-form";
+import { FocusOnMount } from "@/components/focus-on-mount";
 import { requireStaff } from "@/lib/auth";
 import { canExport, canViewAnalytics, restrictedPositionType } from "@/lib/permissions";
 import { logPermissionDenied } from "@/lib/security-log";
@@ -58,13 +61,14 @@ export default async function AnalyticsPage({ searchParams }: PageProps<"/analyt
   const maxFunnelCount = Math.max(1, ...funnel.map((f) => f.count));
   const maxMediaCount = Math.max(1, ...mediaBreakdown.map((m) => m.count));
 
-  const periodQuery = new URLSearchParams({
-    ...(fromRaw ? { from: fromRaw } : {}),
-    ...(toRaw ? { to: toRaw } : {}),
-  }).toString();
-  const offersExportHref = periodQuery
-    ? `/api/export/offers?${periodQuery}`
-    : "/api/export/offers";
+  // 書き出しのフォームの操作の ID（同じ画面から 2 回送っても、裏で作るジョブは 1 つ。ADR-0003）
+  // 書き出しのフォームごとの操作の ID（初めの値。送信のたび・「戻る」で表示し直したときは画面で新しくする）
+  const applicantsExportKey = randomUUID();
+  const offersExportKey = randomUUID();
+  const exportError = typeof params.export_error === "string" ? params.export_error : undefined;
+  // ページ送りのリンクには、書き出しのエラーを引き継がない
+  const { export_error: _exportError, ...pageParams } = params;
+  void _exportError;
 
   return (
     <div className="flex flex-col gap-6">
@@ -76,11 +80,20 @@ export default async function AnalyticsPage({ searchParams }: PageProps<"/analyt
           </p>
         </div>
         {canExport(staff) && (
-          <Button asChild variant="outline" size="sm">
-            <a href="/api/export/applicants">全応募者CSVエクスポート</a>
-          </Button>
+          // ジョブを作ることがある操作なので POST で送る（5 万件を超えると裏で作り、進み具合の画面に移る）
+          <ExportForm action="/api/export/applicants" initialKey={applicantsExportKey} label="全応募者を CSV で書き出す" />
         )}
       </div>
+
+      {exportError && (
+        <FocusOnMount>
+          <p role="alert" className="rounded-md border border-destructive/40 bg-card px-4 py-3 text-sm text-destructive">
+            {exportError === "rate_limited"
+              ? "書き出しの回数の上限（1 時間に 10 回。ダウンロードも数えます）に達しました。時間をおいてから、もう一度書き出してください。"
+              : "書き出しを受け付けられませんでした。画面を読み込み直してから、もう一度書き出してください。"}
+          </p>
+        </FocusOnMount>
+      )}
 
       <Card className="border-border">
         <CardHeader>
@@ -222,9 +235,12 @@ export default async function AnalyticsPage({ searchParams }: PageProps<"/analyt
         <CardHeader className="flex flex-row items-center justify-between">
           <CardTitle className="text-sm">内定者・承諾者一覧</CardTitle>
           {canExport(staff) && (
-            <Button asChild variant="outline" size="sm">
-              <a href={offersExportHref}>CSVエクスポート</a>
-            </Button>
+            <ExportForm
+              action="/api/export/offers"
+              initialKey={offersExportKey}
+              hidden={{ from: fromRaw, to: toRaw }}
+              label="内定者・承諾者を CSV で書き出す"
+            />
           )}
         </CardHeader>
         <CardContent className="p-0">
@@ -272,8 +288,8 @@ export default async function AnalyticsPage({ searchParams }: PageProps<"/analyt
             total={offerTotal}
             shown={offerSelections.length}
             isFirstPage={!cursor}
-            firstHref={pageHref("/analytics", params, null)}
-            nextHref={nextCursor ? pageHref("/analytics", params, nextCursor) : null}
+            firstHref={pageHref("/analytics", pageParams, null)}
+            nextHref={nextCursor ? pageHref("/analytics", pageParams, nextCursor) : null}
             unit="名"
           />
         </CardContent>

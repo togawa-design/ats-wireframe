@@ -192,7 +192,7 @@ test("応募者のCSVは、1,000件を超えても全件を重複なく書き出
     const { prefix, total } = runSeed<{ prefix: string; total: number }>({ mode: "seed", target: "export", run });
     await page.goto("/analytics");
     const downloadPromise = page.waitForEvent("download");
-    await page.getByRole("link", { name: "全応募者CSVエクスポート" }).click();
+    await page.getByRole("button", { name: "全応募者を CSV で書き出す" }).click();
     const download = await downloadPromise;
     const body = readFileSync(await download.path(), "utf8");
     expect(body.startsWith("\uFEFF姓,名,メールアドレス")).toBe(true);

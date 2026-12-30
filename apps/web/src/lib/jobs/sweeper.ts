@@ -1,0 +1,134 @@
+import "server-only";
+import { prisma } from "@/lib/prisma";
+import { logSecurityEvent } from "@/lib/security-log";
+import { MAX_ATTEMPTS, QUEUED_MAX_WAIT_MS, STALL_MS } from "./config";
+import { deleteExportCsv } from "./export-storage";
+import { enqueueJobStep } from "./queue";
+import { logJobFailed, removeExportFile } from "./runner";
+
+/** 1 回の掃除で扱う件数の上限（ADR-0003 の計算量: 1 回の件数に上限を付ける） */
+const BATCH = 100;
+
+export type SweepResult = { resumed: number; failed: number; filesDeleted: number };
+
+/**
+ * 掃除役（ADR-0003。Cloud Scheduler から 5 分ごとの目安で呼ばれる）。
+ * 1. 止まっているジョブ（占有が切れたまま・キューに積めなかったまま STALL_MS たった）を積み直す。回数の上限を超えたら failed
+ * 2. 期限を過ぎた書き出しのファイルを消す（ダウンロードは期限の時点で拒否しているので、ここは後片付け）
+ */
+export async function runSweep(now = new Date()): Promise<SweepResult> {
+  const result: SweepResult = { resumed: 0, failed: 0, filesDeleted: 0 };
+  const stalledBefore = new Date(now.getTime() - STALL_MS);
+
+  const stalled = await prisma.backgroundJob.findMany({
+    where: {
+      status: { in: ["queued", "running"] },
+      updated_at: { lt: stalledBefore },
+      OR: [{ lease_until: null }, { lease_until: { lt: now } }],
+    },
+    orderBy: { updated_at: "asc" },
+    take: BATCH,
+  });
+  for (const job of stalled) {
+    // 順番待ち（一度も始まっていない）は、キューが混んでいるだけのこともあるので回数に数えず積み直す。
+    // ただし作成から QUEUED_MAX_WAIT_MS を超えたら止める。始まった後に占有が切れたものは回数に数える
+    const queued = job.status === "queued";
+    const attempts = queued ? job.attempts : job.attempts + 1;
+    const giveUp = queued ? job.created_at.getTime() < now.getTime() - QUEUED_MAX_WAIT_MS : attempts >= MAX_ATTEMPTS;
+    if (giveUp) {
+      // 占有も消す（占有が切れたまま動き続けている古い呼び出しが、結果を「完了」で上書きしないように）
+      const updated = await prisma.backgroundJob.updateMany({
+        where: { id: job.id, updated_at: job.updated_at },
+        data: {
+          status: "failed",
+          pause_reason: "stalled",
+          finished_at: now,
+          next_seq: { increment: 1 },
+          lease_token: null,
+          lease_until: null,
+        },
+      });
+      if (updated.count > 0) {
+        if (job.file_path) await removeExportFile(job, job.file_path);
+        await logJobFailed(job, "stalled");
+        result.failed++;
+      }
+      continue;
+    }
+    // 取り合わないよう、読んだ時点の更新時刻を条件にして回数を進めてから積む（更新時刻も進むので、次の掃除まで積み直さない）
+    const updated = await prisma.backgroundJob.updateMany({
+      where: { id: job.id, updated_at: job.updated_at },
+      data: { attempts },
+    });
+    if (updated.count === 0) continue;
+    try {
+      // 順番待ちの積み直しは回数が変わらないので、タスクの名前が前と重ならないように時刻を足す
+      await enqueueJobStep({ jobId: job.id, seq: job.next_seq, attempt: attempts, ...(queued ? { nonce: now.getTime() } : {}) });
+      result.resumed++;
+      await logSecurityEvent({
+        event: "job.stalled",
+        result: "failure",
+        reason: job.status === "queued" ? "not_started" : "lease_expired",
+        message: "止まっていたジョブを積み直しました",
+        staffId: job.created_by,
+        jobType: job.type,
+        jobId: job.id,
+      });
+    } catch {
+      await logSecurityEvent({
+        event: "job.enqueue_failed",
+        result: "failure",
+        severity: "ERROR",
+        message: "止まっていたジョブを積み直せませんでした",
+        staffId: job.created_by,
+        jobType: job.type,
+        jobId: job.id,
+      });
+    }
+  }
+
+  // 期限を過ぎたファイルと、失敗・取り消しで消し残したファイル。1 件ずつ消し、失敗は記録して次へ進む
+  const leftovers = await prisma.backgroundJob.findMany({
+    where: {
+      file_path: { not: null },
+      OR: [{ expires_at: { lt: now } }, { status: { in: ["failed", "cancelled"] } }],
+    },
+    select: { id: true, type: true, created_by: true, file_path: true },
+    take: BATCH,
+  });
+  for (const job of leftovers) {
+    if (await removeExportFile(job, job.file_path!)) result.filesDeleted++;
+  }
+
+  await logSecurityEvent({
+    event: "job.sweeper_ran",
+    result: "success",
+    message: `掃除役が動きました（積み直し ${result.resumed} 件・失敗 ${result.failed} 件・ファイルの削除 ${result.filesDeleted} 件）`,
+    succeeded: result.resumed,
+    failed: result.failed,
+    total: result.filesDeleted,
+  });
+  return result;
+}
+
+/**
+ * 残っている書き出しのファイルをすべて消す（応募者を削除したとき。ADR-0003）。
+ * 作成中のジョブは、作り終えたときに削除を確かめて作り直す（runner）。
+ * 失敗したら例外（呼び出し側で ERROR のログを出す）。
+ */
+export async function purgeExportFiles(): Promise<number> {
+  // 作成中（running）の行は触らない。アップロードが終わるまでファイルはまだ無く、
+  // ここで file_path を NULL にすると後片付けから漏れる。作成中のものは runner が削除を確かめて作り直す
+  const jobs = await prisma.backgroundJob.findMany({
+    where: { file_path: { not: null }, status: { not: "running" } },
+    select: { id: true, file_path: true },
+  });
+  const results = await Promise.allSettled(jobs.map((job) => deleteExportCsv(job.file_path!)));
+  const deleted = jobs.filter((_, i) => results[i].status === "fulfilled");
+  for (const job of deleted) {
+    await prisma.backgroundJob.updateMany({ where: { id: job.id, file_path: job.file_path }, data: { file_path: null } });
+  }
+  const failed = results.find((r): r is PromiseRejectedResult => r.status === "rejected");
+  if (failed) throw failed.reason;
+  return deleted.length;
+}

@@ -212,6 +212,11 @@
           <div class="toc-item-jp">監査ログ</div>
           <div class="toc-item-cols">9 columns</div>
         </div>
+        <div class="toc-item toc-a" onclick="goTab('tab-a')">
+          <div class="toc-item-name">BackgroundJob <span class="badge badge-new">NEW</span></div>
+          <div class="toc-item-jp">裏で動かす処理</div>
+          <div class="toc-item-cols">25 columns</div>
+        </div>
         <!-- Group B -->
         <div class="toc-item toc-b" onclick="goTab('tab-b')">
           <div class="toc-item-name">Applicant</div>
@@ -410,8 +415,8 @@
         <tbody>
           <tr>
             <td><strong style="color:#37474f;">A. 認証・ログ</strong></td>
-            <td>Staff / StaffSession / AuditLog / StaffColumnPreference（4）</td>
-            <td>Google OAuthによるスタッフ認証・セッション・操作監査・一覧列設定</td>
+            <td>Staff / StaffSession / AuditLog / StaffColumnPreference / BackgroundJob（5）</td>
+            <td>Google OAuthによるスタッフ認証・セッション・操作監査・一覧列設定・裏で動かす処理（2026-12-31 追加）</td>
             <td>StaffColumnPreferenceを新規追加（応募者一覧の表示列カスタマイズ）</td>
           </tr>
           <tr>
@@ -627,6 +632,50 @@
         <tbody>
           <tr><td><code>audit_staff_idx</code></td><td>staff_id, created_at</td><td>BTREE</td><td>担当者別操作履歴</td></tr>
           <tr><td><code>audit_target_idx</code></td><td>target_type, target_id</td><td>BTREE</td><td>特定レコードの操作履歴</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <!-- BackgroundJob -->
+    <div class="section group-a">
+      <div class="tbl-header">
+        <div class="tbl-icon">⏳</div>
+        <div>
+          <div class="tbl-name">BackgroundJob <span class="badge badge-new">NEW</span></div>
+          <div class="tbl-jp">裏で動かす処理（ADR-0003。2026-12-31 追加）</div>
+        </div>
+        <div class="tbl-count">25 columns</div>
+      </div>
+      <table>
+        <thead>
+          <tr><th class="col-col">カラム名</th><th class="col-type">型</th><th class="col-null">NULL</th><th class="col-default">デフォルト</th><th>制約・説明</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>id</code></td><td>UUID</td><td>NO</td><td>gen_random_uuid()</td><td><span class="badge badge-pk">PK</span></td></tr>
+          <tr><td><code>type</code></td><td>background_job_type</td><td>NO</td><td>—</td><td><span class="badge badge-enum">ENUM</span> 'export_applicants' / 'export_offers'（LINE の送信は後で足す）</td></tr>
+          <tr><td><code>status</code></td><td>background_job_status</td><td>NO</td><td>'queued'</td><td><span class="badge badge-enum">ENUM</span> 'queued' / 'running' / 'paused' / 'completed' / 'failed' / 'cancelled'</td></tr>
+          <tr><td><code>created_by</code></td><td>UUID</td><td>NO</td><td>—</td><td><span class="badge badge-fk">FK</span> → <span class="fk-ref">Staff.id</span>。頼んだ人（実行のたびに権限を読み直す）</td></tr>
+          <tr><td><code>idempotency_key</code></td><td>UUID</td><td>NO</td><td>—</td><td>画面の操作の ID。(created_by, idempotency_key) が一意で、同じ操作の二重の送信でジョブを 2 つ作らない</td></tr>
+          <tr><td><code>target_id</code></td><td>UUID</td><td>YES</td><td>NULL</td><td>操作の対象（アンケートなど）。書き出しは NULL</td></tr>
+          <tr><td><code>params</code></td><td>JSONB</td><td>NO</td><td>'{}'</td><td>条件（内定者の CSV の集計期間など）。個人情報を入れない</td></tr>
+          <tr><td><code>scope</code></td><td>JSONB</td><td>NO</td><td>'{}'</td><td>作成時の見てよい範囲（職種区分）。実行・ダウンロードのたびに今の範囲と比べ、違えば止める</td></tr>
+          <tr><td><code>total</code> / <code>succeeded</code> / <code>failed</code> / <code>unknown</code> / <code>skipped</code></td><td>INTEGER</td><td>NO</td><td>0</td><td>件数（書き出しは total と succeeded に行数）</td></tr>
+          <tr><td><code>prepare_cursor</code></td><td>JSONB</td><td>YES</td><td>NULL</td><td>準備の続きの位置（LINE の送信で使う）</td></tr>
+          <tr><td><code>next_seq</code></td><td>INTEGER</td><td>NO</td><td>0</td><td>次の一歩の通し番号。タスクの番号と違えば何もしない（重複した配信を止める）</td></tr>
+          <tr><td><code>attempts</code></td><td>INTEGER</td><td>NO</td><td>0</td><td>失敗・積み直しの回数。上限（5）で failed</td></tr>
+          <tr><td><code>lease_token</code> / <code>lease_until</code></td><td>UUID / TIMESTAMP</td><td>YES</td><td>NULL</td><td>占有。取った呼び出しだけが進め、結果の書き込みも占有を条件にする</td></tr>
+          <tr><td><code>pause_reason</code></td><td>VARCHAR(50)</td><td>YES</td><td>NULL</td><td>止まった・失敗した理由（短い分類。例外の文は入れない）</td></tr>
+          <tr><td><code>file_path</code></td><td>VARCHAR(200)</td><td>YES</td><td>NULL</td><td>書き出しのファイルのパス（専用のバケットの <code>exports/&lt;id&gt;.csv</code>）。期限切れ・応募者の削除で消したら NULL</td></tr>
+          <tr><td><code>expires_at</code></td><td>TIMESTAMP</td><td>YES</td><td>NULL</td><td>書き出しのファイルの期限（完了から 24 時間）。過ぎたらダウンロードを拒否</td></tr>
+          <tr><td><code>created_at</code> / <code>updated_at</code> / <code>started_at</code> / <code>finished_at</code></td><td>TIMESTAMP</td><td>—</td><td>—</td><td>各時刻</td></tr>
+        </tbody>
+      </table>
+      <table class="idx-table" style="margin-top:12px;">
+        <thead><tr><th style="width:200px;">インデックス</th><th>カラム</th><th>種類</th><th>用途</th></tr></thead>
+        <tbody>
+          <tr><td><code>background_job_idempotency_key</code></td><td>created_by, idempotency_key</td><td>UNIQUE</td><td>同じ操作の二重の送信</td></tr>
+          <tr><td><code>background_job_creator_idx</code></td><td>created_by, created_at DESC</td><td>BTREE</td><td>自分が頼んだ処理の一覧（50 件ずつ）</td></tr>
+          <tr><td><code>background_job_status_idx</code></td><td>status, updated_at</td><td>BTREE</td><td>掃除役が止まった処理を探す</td></tr>
         </tbody>
       </table>
     </div>

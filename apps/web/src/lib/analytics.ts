@@ -241,9 +241,14 @@ export async function* iterateOfferAndAcceptanceSelections(filters: AnalyticsFil
   }
 }
 
-/** FR052: 内定者・承諾者の人数。 */
-export async function countOfferAndAcceptanceSelections(filters: AnalyticsFilters = {}) {
-  return prisma.selection.count({ where: offerWhere(filters) });
+/** FR052: 内定者・承諾者の人数。take を渡すと、その件数で数えるのをやめる（しきいを超えたかだけを見るとき）。 */
+export async function countOfferAndAcceptanceSelections(filters: AnalyticsFilters = {}, take?: number) {
+  return prisma.selection.count({ where: offerWhere(filters), ...(take ? { take } : {}) });
+}
+
+/** FR053: 書き出しの対象の応募者の人数。take を渡すと、その件数で数えるのをやめる。 */
+export async function countApplicantsForExport(positionType: PositionType | null = null, take?: number) {
+  return prisma.applicant.count({ where: applicantWhere({ positionType }), ...(take ? { take } : {}) });
 }
 
 /**

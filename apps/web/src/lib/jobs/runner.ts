@@ -1,0 +1,207 @@
+import "server-only";
+import { randomUUID } from "node:crypto";
+import { prisma } from "@/lib/prisma";
+import type { BackgroundJob } from "@/generated/prisma/client";
+import { canExport, restrictedPositionType } from "@/lib/permissions";
+import { logSecurityEvent } from "@/lib/security-log";
+import { exportDefinitionForJobType, type ExportParams, type ExportScope } from "@/lib/export/definitions";
+import { DELETION_CLOCK_MARGIN_MS, EXPORT_FILE_TTL_MS, LEASE_MS, MAX_ATTEMPTS } from "./config";
+import { deleteExportCsv, ExportStorageNotConfigured, exportObjectPath, writeExportCsv } from "./export-storage";
+
+/**
+ * ワーカーの 1 回の呼び出しの結果。
+ * - done: 進めた（終わった）
+ * - skipped: 何もしなくてよかった（終わったジョブ・古い通し番号・重複した配信）。Cloud Tasks に再試行させない
+ * - busy: ほかの呼び出しが占有している。少し後に再試行させる
+ * - retry: 失敗した。再試行させる（回数の上限を超えたらジョブを failed にして skipped と同じ扱い）
+ */
+export type StepResult = "done" | "skipped" | "busy" | "retry";
+
+const ACTIVE = ["queued", "running"] as const;
+/** 書き出しの途中で応募者が消されたときに、作り直す回数の上限 */
+const MAX_REGENERATIONS = 3;
+
+/** 止めた理由（短い分類。画面とログで使う。例外の文は入れない） */
+export type JobFailureReason =
+  | "unknown_type"
+  | "creator_not_allowed"
+  | "scope_changed"
+  | "not_configured"
+  | "applicant_deleted_during_export"
+  | "too_many_attempts"
+  | "stalled";
+
+/**
+ * ジョブを 1 歩進める（ADR-0003 の流れ）。
+ * 通し番号が今の番号と違えば何もしない（重複した鎖を止める）。占有（lease）を取った呼び出しだけが進め、
+ * 結果を書くときも占有を条件にする（占有が切れた後の古い呼び出しが上書きしないように）。
+ */
+export async function runJobStep(jobId: string, seq: number): Promise<StepResult> {
+  const job = await prisma.backgroundJob.findUnique({ where: { id: jobId } });
+  if (!job || !(ACTIVE as readonly string[]).includes(job.status) || job.next_seq !== seq) return "skipped";
+
+  const token = randomUUID();
+  const now = new Date();
+  const leased = await prisma.backgroundJob.updateMany({
+    where: {
+      id: jobId,
+      next_seq: seq,
+      status: { in: [...ACTIVE] },
+      OR: [{ lease_until: null }, { lease_until: { lt: now } }],
+    },
+    data: {
+      lease_token: token,
+      lease_until: new Date(now.getTime() + LEASE_MS),
+      status: "running",
+      started_at: job.started_at ?? now,
+    },
+  });
+  if (leased.count === 0) return "busy";
+
+  try {
+    const outcome = await runExportStep(job, token);
+    return outcome;
+  } catch (e) {
+    return recordAttemptFailure(job, token, e instanceof ExportStorageNotConfigured ? "not_configured" : null);
+  }
+}
+
+/** 書き出し（ADR-0003 の CSV の書き出し）。1 回の呼び出しで最後まで作る（40 万件で 1 分以内の見込み） */
+async function runExportStep(job: BackgroundJob, token: string): Promise<StepResult> {
+  const definition = exportDefinitionForJobType(job.type);
+  if (!definition) return failJob(job, token, "unknown_type");
+
+  // 権限は実行のたびに作成者を DB から読み直す（経路の引数で担当者や範囲を受け取らない）
+  const creator = await prisma.staff.findUnique({ where: { id: job.created_by } });
+  if (!creator || !creator.is_active || !canExport(creator)) return failJob(job, token, "creator_not_allowed");
+  const scope = job.scope as ExportScope;
+  // 作成時より範囲が変わっていたら止める（狭まったのに広い範囲で作らない。広がった分も作成者は頼んでいない）
+  if (restrictedPositionType(creator) !== (scope.positionType ?? null)) return failJob(job, token, "scope_changed");
+
+  const path = exportObjectPath(job.id);
+  for (let round = 0; round < MAX_REGENERATIONS; round++) {
+    // 作る前にパスと作成を始めた時刻を書く（後片付けの対象から漏らさない。ダウンロードはこの時刻より後の削除で拒否する）。
+    // 占有を失っていたら書かずにやめる（期限切れの古い呼び出しが、ほかの呼び出しのファイルを上書きしないように）
+    const roundStart = new Date();
+    const kept = await prisma.backgroundJob.updateMany({
+      where: { id: job.id, lease_token: token },
+      data: { file_path: path, started_at: roundStart },
+    });
+    if (kept.count === 0) return "skipped";
+    const seenBefore = await recentDeletionIds(roundStart);
+    const total = await writeExportCsv(path, definition.headers, definition.rows(scope, job.params as ExportParams));
+    // 作っている間に応募者が消されたら、消した人の情報が残らないように作り直す（ADR-0003）。
+    // 監査ログの時刻はアプリの時計なので、少し前からの削除で、作り始めに見えていなかったものも数える
+    const seenAfter = await recentDeletionIds(roundStart);
+    if (seenAfter.some((id) => !seenBefore.includes(id))) continue;
+
+    const finishedAt = new Date();
+    const done = await prisma.backgroundJob.updateMany({
+      where: { id: job.id, lease_token: token },
+      data: {
+        status: "completed",
+        total,
+        succeeded: total,
+        finished_at: finishedAt,
+        expires_at: new Date(finishedAt.getTime() + EXPORT_FILE_TTL_MS),
+        next_seq: { increment: 1 },
+        lease_token: null,
+        lease_until: null,
+      },
+    });
+    if (done.count === 0) return "skipped";
+    await logSecurityEvent({
+      event: "job.finished",
+      result: "success",
+      message: "書き出しのファイルを作りました",
+      staffId: job.created_by,
+      jobType: job.type,
+      jobId: job.id,
+      total,
+      succeeded: total,
+      failed: 0,
+    });
+    return "done";
+  }
+  return failJob(job, token, "applicant_deleted_during_export");
+}
+
+/** 作り始めの少し前から後の、応募者の削除の監査ログの ID（索引 audit_action_created_idx を使う） */
+async function recentDeletionIds(roundStart: Date): Promise<string[]> {
+  const rows = await prisma.auditLog.findMany({
+    where: { action: "delete_applicant", created_at: { gte: new Date(roundStart.getTime() - DELETION_CLOCK_MARGIN_MS) } },
+    select: { id: true },
+  });
+  return rows.map((r) => r.id);
+}
+
+/**
+ * ジョブを失敗で終える。ファイルは消し、消せたときだけ file_path を NULL にする
+ * （消せなければ file_path を残し、掃除役が消し直す。個人情報のファイルを行き場なく残さない）。
+ */
+async function failJob(job: BackgroundJob, token: string, reason: JobFailureReason): Promise<StepResult> {
+  const path = exportObjectPath(job.id);
+  const updated = await prisma.backgroundJob.updateMany({
+    where: { id: job.id, lease_token: token },
+    data: {
+      status: "failed",
+      pause_reason: reason,
+      finished_at: new Date(),
+      file_path: path,
+      next_seq: { increment: 1 },
+      lease_token: null,
+      lease_until: null,
+    },
+  });
+  if (updated.count > 0) {
+    await removeExportFile(job, path);
+    await logJobFailed(job, reason);
+  }
+  return "skipped";
+}
+
+/** ファイルを消し、消せたら file_path を NULL にする。消せなければ ERROR のログ（掃除役が消し直す） */
+export async function removeExportFile(job: Pick<BackgroundJob, "id" | "type" | "created_by">, path: string): Promise<boolean> {
+  try {
+    await deleteExportCsv(path);
+  } catch {
+    await logSecurityEvent({
+      event: "job.failed",
+      result: "failure",
+      severity: "ERROR",
+      reason: "export_file_cleanup_failed",
+      message: "書き出しのファイルを消せませんでした（掃除役が消し直す）",
+      staffId: job.created_by,
+      jobType: job.type,
+      jobId: job.id,
+    });
+    return false;
+  }
+  await prisma.backgroundJob.updateMany({ where: { id: job.id, file_path: path }, data: { file_path: null } });
+  return true;
+}
+
+/** 例外で終わった呼び出し。回数を数え、上限までは再試行させる */
+async function recordAttemptFailure(job: BackgroundJob, token: string, reason: JobFailureReason | null): Promise<StepResult> {
+  if (reason) return failJob(job, token, reason);
+  const attempts = job.attempts + 1;
+  if (attempts >= MAX_ATTEMPTS) return failJob(job, token, "too_many_attempts");
+  await prisma.backgroundJob.updateMany({
+    where: { id: job.id, lease_token: token },
+    data: { attempts, lease_token: null, lease_until: null },
+  });
+  return "retry";
+}
+
+export async function logJobFailed(job: Pick<BackgroundJob, "id" | "type" | "created_by">, reason: JobFailureReason) {
+  await logSecurityEvent({
+    event: "job.failed",
+    result: "failure",
+    severity: "ERROR",
+    reason,
+    message: "裏で動かす処理を止めました",
+    staffId: job.created_by,
+    jobType: job.type,
+    jobId: job.id,
+  });
+}
