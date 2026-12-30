@@ -19,6 +19,8 @@ export function csvStreamResponse<TItem, TRow extends Record<string, unknown>>(o
 }): NextResponse {
   const { batches, headers, toRow, filename, staffId, targetType, failureMessage } = options;
   const encoder = new TextEncoder();
+  // 利用者が中断したら、そのあとに読み終えた塊の書き込みの失敗を、書き出しの失敗として扱わない
+  let cancelled = false;
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
       controller.enqueue(encoder.encode(CSV_BOM + csvHeaderLine(headers)));
@@ -26,6 +28,7 @@ export function csvStreamResponse<TItem, TRow extends Record<string, unknown>>(o
     async pull(controller) {
       try {
         const { value: batch, done } = await batches.next();
+        if (cancelled) return;
         if (done) {
           controller.close();
           return;
@@ -33,6 +36,7 @@ export function csvStreamResponse<TItem, TRow extends Record<string, unknown>>(o
         const lines = csvLines(batch.map(toRow), headers);
         controller.enqueue(encoder.encode("\r\n" + lines.join("\r\n")));
       } catch (e) {
+        if (cancelled) return;
         await logSecurityEvent({
           event: "data.exported",
           result: "failure",
@@ -46,6 +50,7 @@ export function csvStreamResponse<TItem, TRow extends Record<string, unknown>>(o
       }
     },
     async cancel() {
+      cancelled = true;
       await batches.return(undefined);
     },
   });

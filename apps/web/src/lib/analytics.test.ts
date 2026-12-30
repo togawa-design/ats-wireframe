@@ -11,6 +11,7 @@ import {
   getOfferAndAcceptanceSelections,
   countOfferAndAcceptanceSelections,
   iterateApplicantsForExport,
+  iterateOfferAndAcceptanceSelections,
 } from "./analytics";
 
 vi.mock("@/lib/prisma", () => ({
@@ -498,5 +499,54 @@ describe("iterateApplicantsForExport の分割読み", () => {
     const batches = iterateApplicantsForExport(null, 2);
     await batches.next();
     await expect(batches.next()).rejects.toThrow("db down");
+  });
+});
+
+describe("iterateOfferAndAcceptanceSelections", () => {
+  const row = (id: string, day: number) => ({ id, created_at: new Date(Date.UTC(2026, 0, day)) });
+  const run = async (batchSize?: number) => {
+    const batches: string[][] = [];
+    for await (const batch of iterateOfferAndAcceptanceSelections({}, batchSize)) batches.push(batch.map((s) => s.id));
+    return batches;
+  };
+  const args = (n: number) => prismaMock.selection.findMany.mock.calls[n][0]!;
+
+  it("0 件なら何も返さない", async () => {
+    prismaMock.selection.findMany.mockResolvedValue([]);
+
+    expect(await run(2)).toEqual([]);
+    expect(prismaMock.selection.findMany).toHaveBeenCalledTimes(1);
+  });
+
+  it("続きは、直前の塊の最後の行の値（選考の作成日時と id）で指定する。cursor は使わない", async () => {
+    prismaMock.selection.findMany
+      .mockResolvedValueOnce([row("s4", 2), row("s3", 1)] as never)
+      .mockResolvedValueOnce([row("s2", 1)] as never);
+
+    expect(await run(2)).toEqual([["s4", "s3"], ["s2"]]);
+    const last = new Date(Date.UTC(2026, 0, 1));
+    expect((args(0).where as { AND: unknown[] }).AND).toHaveLength(1);
+    expect((args(1).where as { AND: unknown[] }).AND[1]).toEqual({
+      OR: [{ created_at: { lt: last } }, { created_at: last, id: { lt: "s3" } }],
+    });
+    expect(args(1).cursor).toBeUndefined();
+    expect(args(1).take).toBe(2);
+    // 索引（selection_created_idx）のある選考の作成日時で並べる
+    expect(args(1).orderBy).toEqual([{ created_at: "desc" }, { id: "desc" }]);
+  });
+
+  it("件数が塊の大きさの倍数なら、もう 1 回読んで終わる（空の塊は返さない）", async () => {
+    prismaMock.selection.findMany.mockResolvedValueOnce([row("s2", 1), row("s1", 1)] as never).mockResolvedValueOnce([]);
+
+    expect(await run(2)).toEqual([["s2", "s1"]]);
+    expect(prismaMock.selection.findMany).toHaveBeenCalledTimes(2);
+  });
+
+  it("既定は 1,000 件ずつ", async () => {
+    prismaMock.selection.findMany.mockResolvedValue([]);
+
+    await run();
+
+    expect(args(0).take).toBe(1000);
   });
 });

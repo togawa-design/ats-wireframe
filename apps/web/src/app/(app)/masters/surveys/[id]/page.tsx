@@ -76,8 +76,13 @@ export default async function SurveyDetailPage({ params, searchParams }: PagePro
       choiceCountsPromise,
     ]);
   const { items: textResponses, nextCursor } = splitPage(textRows);
+  // 前の検証のない回答に形の崩れたものがあっても、画面が落ちないようにする
   const answerOf = (answers: unknown, questionId: string) =>
-    (answers as Answer[]).find((a) => a.questionId === questionId);
+    Array.isArray(answers)
+      ? (answers as unknown[]).find(
+          (a): a is Answer => typeof a === "object" && a !== null && (a as Answer).questionId === questionId
+        )
+      : undefined;
   const pageParams = {};
 
   return (

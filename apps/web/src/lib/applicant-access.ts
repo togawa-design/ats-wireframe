@@ -1,5 +1,5 @@
 import "server-only";
-import { Prisma } from "@/generated/prisma/client";
+import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import { isRestrictedToOwnApplicants, restrictedPositionType } from "@/lib/permissions";
 import { logPermissionDenied } from "@/lib/security-log";
@@ -20,25 +20,6 @@ export function accessibleApplicantWhere(staff: Staff): Prisma.ApplicantWhereInp
     conditions.push({ OR: [{ position_type: positionType }, { position_type: null }] });
   }
   return { AND: conditions };
-}
-
-/**
- * accessibleApplicantWhere と同じ条件の SQL（Prisma の where で書けない集計で使う）。
- * applicant は "Applicant" の別名。条件を変えるときは、accessibleApplicantWhere と一緒に変える。
- */
-export function accessibleApplicantSql(staff: Staff, applicant: string): Prisma.Sql {
-  const a = Prisma.raw(`"${applicant.replace(/"/g, "")}"`);
-  const conditions: Prisma.Sql[] = [];
-  if (isRestrictedToOwnApplicants(staff)) {
-    conditions.push(
-      Prisma.sql`EXISTS (SELECT 1 FROM "Selection" s WHERE s.applicant_id = ${a}.id AND s.assigned_to = ${staff.id}::uuid)`
-    );
-  }
-  const positionType = restrictedPositionType(staff);
-  if (positionType) {
-    conditions.push(Prisma.sql`(${a}.position_type = ${positionType}::position_type OR ${a}.position_type IS NULL)`);
-  }
-  return conditions.length ? Prisma.join(conditions, " AND ") : Prisma.sql`TRUE`;
 }
 
 /** 拒否したときに投げる例外の文。存在するかどうかを知らせないため、見つからないときと同じ文にする。 */
