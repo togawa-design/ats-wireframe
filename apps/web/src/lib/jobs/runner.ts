@@ -215,11 +215,18 @@ async function recordAttemptFailure(job: BackgroundJob, token: string, reason: J
   return "retry";
 }
 
+/**
+ * 利用者の権限・範囲が変わった、作成中に応募者の削除が続いた、は業務の上で起きる止め方なので WARNING にする。
+ * それ以外（設定の誤り・何度も失敗した・進まなくなった）は通知が要る失敗なので ERROR
+ * （kanshi の「処理の失敗」のアラートは、event のある構造化ログの ERROR 以上で通知する）。
+ */
+const EXPECTED_STOPS: readonly JobFailureReason[] = ["creator_not_allowed", "scope_changed", "applicant_deleted_during_export"];
+
 export async function logJobFailed(job: Pick<BackgroundJob, "id" | "type" | "created_by">, reason: JobFailureReason) {
   await logSecurityEvent({
     event: "job.failed",
     result: "failure",
-    severity: "ERROR",
+    severity: EXPECTED_STOPS.includes(reason) ? "WARNING" : "ERROR",
     reason,
     message: "裏で動かす処理を止めました",
     staffId: job.created_by,

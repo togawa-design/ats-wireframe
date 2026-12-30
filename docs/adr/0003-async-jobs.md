@@ -72,6 +72,8 @@
 
 本番は Cloud Run か Firebase App Hosting かが未定です。App Hosting も中は Cloud Run なので、設計は同じです。
 
+**追記（2026-12-30）: 本番は Cloud Run（東京リージョン）に決まりました**（小川さんと kanshi の決定。App Hosting は東京リージョンが使えない、rpa-worker と同じ組み込みの Cloud SQL 接続が使える、リクエストの期限を延ばせる、のため）。下の表の App Hosting の列は、決める前の比較として残します。環境変数は Cloud Run のサービスの設定に置きます。
+
 | 項目 | Cloud Run | Firebase App Hosting |
 |---|---|---|
 | 呼び先の URL | サービスの URL | 公開の URL（CDN を通る）か、裏の Cloud Run の URL。どちらを使うかは実装で確かめる |
@@ -328,9 +330,9 @@ Firebase の Storage は従量課金のプラン（Blaze）が必要です（[�
 ## 確かめていないこと
 
 - どれも実装・実測はしていない。所要時間、表の容量、CSV の大きさ、同時実行数は推定
-- App Hosting でのリクエストの期限、Cloud Tasks からの呼び先の URL、大きなファイルのストリームの応答
+- ~~App Hosting でのリクエストの期限~~（Cloud Run に決まった。期限は kanshi が資源の作成のときに設定する）、Cloud Tasks からの呼び先の URL、大きなファイルのストリームの応答
 - 今の Firebase のバケットの種類とリージョン、削除の復元の設定
 - LINE の公式アカウントの今のプランと上限、スタンダードの超過の段階ごとの単価
 - 429 の本文で、レートの超過と当月の上限を確実に見分けられるか（文書にある例は一部。実装では当月の残りの確認と合わせる）
 - 本番の DB の接続の上限と、大きな配信を入れたときの容量
-- このサービスの区分
+- ~~このサービスの区分~~（T1 に決まった。`docs/monitoring.md`）

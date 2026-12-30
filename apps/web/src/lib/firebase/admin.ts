@@ -4,7 +4,7 @@ import { SESSION_COOKIE_NAME, SESSION_EXPIRES_IN_MS } from "@/lib/auth-constants
 
 export { SESSION_COOKIE_NAME, SESSION_EXPIRES_IN_MS };
 
-// applicationDefault() は Cloud Run / Firebase App Hosting 上ではメタデータサーバーの
+// applicationDefault() は Cloud Run 上ではメタデータサーバーの
 // 認証情報を、ローカル開発では GOOGLE_APPLICATION_CREDENTIALS が指すサービスアカウント
 // JSONを自動的に使う(ADCの標準的な解決順序)。
 // FIREBASE_AUTH_EMULATOR_HOST が設定されている場合(E2Eテスト時)は、Authの検証は

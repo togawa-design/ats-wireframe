@@ -181,7 +181,7 @@
         <div class="arch-layer-label arch-label-hosting">── HOSTING ──────────────────────────────</div>
         <div class="arch-boxes">
           <div class="arch-box layer-hosting">
-            <span class="arch-box-text">🚀 Firebase App Hosting</span>
+            <span class="arch-box-text">🚀 Cloud Run（東京）</span>
             <span class="arch-box-sub">Next.js（SSR + API Routes）</span>
           </div>
         </div>
@@ -247,10 +247,10 @@
         </thead>
         <tbody>
           <tr>
-            <td><strong>Firebase App Hosting</strong></td>
-            <td><span class="badge badge-firebase">Firebase</span></td>
-            <td>Next.js アプリのホスティング。SSR・API Routes・静的アセット配信を担当</td>
-            <td>Google（Firebase）</td>
+            <td><strong>Cloud Run</strong></td>
+            <td><span class="badge badge-google">Google Cloud</span></td>
+            <td>Next.js アプリのホスティング。SSR・API Routes・静的アセット配信を担当（2026-12-30 に決定。ADR-0003 の追記）</td>
+            <td>Google（GCP）</td>
           </tr>
           <tr>
             <td><strong>Firebase Auth</strong></td>
@@ -274,7 +274,7 @@
             <td><strong>Next.js API Routes</strong></td>
             <td><span class="badge badge-oss">OSS</span></td>
             <td>BFF層。LINE Webhook の受け口も兼ねる</td>
-            <td>—（App Hosting上で動作）</td>
+            <td>—（Cloud Run 上で動作）</td>
           </tr>
           <tr>
             <td><strong>サイバーメール（SMTP）</strong></td>
@@ -364,9 +364,9 @@
 
         <div class="stack-card" style="border-top-color:#C9862A;">
           <div class="stack-card-role">ホスティング</div>
-          <div class="stack-card-name">Firebase App Hosting</div>
-          <div class="stack-card-vendor">Google / Firebase</div>
-          <div class="stack-card-note">Next.js をネイティブサポート。GitHub 連携で自動デプロイ</div>
+          <div class="stack-card-name">Cloud Run（東京）</div>
+          <div class="stack-card-vendor">Google Cloud</div>
+          <div class="stack-card-note">Next.js をコンテナで動かす。rpa-worker と同じ実行基盤（2026-12-30 に決定。App Hosting は東京リージョンが使えないため使わない）</div>
         </div>
 
         <div class="stack-card" style="border-top-color:#ef4444;">
@@ -392,9 +392,9 @@
 
         <div class="stack-card" style="border-top-color:#0ea5e9;">
           <div class="stack-card-role">DB 接続（本番）</div>
-          <div class="stack-card-name">Cloud SQL Auth Proxy</div>
+          <div class="stack-card-name">Cloud Run の Cloud SQL 接続</div>
           <div class="stack-card-vendor">Google Cloud</div>
-          <div class="stack-card-note">App Hosting から Cloud SQL への接続。IAM 認証でパスワードレス接続</div>
+          <div class="stack-card-note">Cloud Run の組み込みの Cloud SQL 接続（ソケット）。接続は IAM で許したサービスアカウントだけ</div>
         </div>
 
         <div class="stack-card" style="border-top-color:#16a34a;">
@@ -426,7 +426,7 @@
       <table>
         <thead><tr><th>サービス</th><th style="width:200px;">プラン・構成</th><th style="width:120px;">月額目安</th><th>備考</th></tr></thead>
         <tbody>
-          <tr><td>Firebase App Hosting</td><td>従量課金（低トラフィック）</td><td>〜$0–5</td><td>リクエスト数・帯域幅によって変動</td></tr>
+          <tr><td>Cloud Run</td><td>リクエスト課金（低トラフィック）</td><td>〜$0–5</td><td>リクエスト数・CPU 時間によって変動。無料枠あり</td></tr>
           <tr><td>Firebase Auth</td><td>Google OAuth は無料</td><td>$0</td><td>電話認証は別途課金（今回未使用）</td></tr>
           <tr><td>Cloud SQL</td><td>db-g1-small（1.7GB RAM）</td><td>〜$25–30</td><td>最小実用構成。トラフィック増加時は db-custom-1-3840 へ</td></tr>
           <tr><td>Firebase Storage</td><td>書類・QR画像（数 GB の見込み）</td><td>従量（数十円程度の見込み）</td><td>Cloud Storage for Firebase は Blaze プラン（従量課金）が必要。料金は Cloud Storage の料金表に従い、無料枠の対象は一部のリージョンだけ（<a href="https://firebase.google.com/docs/storage/faqs-storage-changes-announced-sept-2024">告知</a>・<a href="https://cloud.google.com/storage/pricing">料金</a>、2026-12-30 確認）</td></tr>
@@ -480,11 +480,11 @@
       <table>
         <thead><tr><th style="width:300px;">変数名</th><th>値の内容</th><th>管理場所</th></tr></thead>
         <tbody>
-          <tr><td><code>DATABASE_URL</code></td><td>Cloud SQL 接続文字列（Cloud SQL Auth Proxy 経由）</td><td>Firebase App Hosting シークレット</td></tr>
-          <tr><td><code>FIREBASE_PROJECT_ID</code></td><td>GCP プロジェクト ID</td><td><code>.env.local</code> / App Hosting 環境変数</td></tr>
-          <tr><td><code>LINE_CHANNEL_SECRET</code></td><td>LINE Messaging API チャンネルシークレット（Webhook 署名検証に使用）</td><td>Firebase App Hosting シークレット</td></tr>
-          <tr><td><code>LINE_CHANNEL_ACCESS_TOKEN</code></td><td>LINE Messaging API アクセストークン</td><td>Firebase App Hosting シークレット</td></tr>
-          <tr><td><code>GOOGLE_CALENDAR_WEBHOOK_TOKEN</code></td><td>Push Notifications チャンネル検証トークン</td><td>Firebase App Hosting シークレット</td></tr>
+          <tr><td><code>DATABASE_URL</code></td><td>Cloud SQL 接続文字列（Cloud Run の Cloud SQL 接続のソケット）</td><td>Secret Manager（Cloud Run のサービスの設定から参照）</td></tr>
+          <tr><td><code>FIREBASE_PROJECT_ID</code></td><td>GCP プロジェクト ID</td><td><code>.env.local</code> / Cloud Run の環境変数</td></tr>
+          <tr><td><code>LINE_CHANNEL_SECRET</code></td><td>LINE Messaging API チャンネルシークレット（Webhook 署名検証に使用）</td><td>Secret Manager（Cloud Run のサービスの設定から参照）</td></tr>
+          <tr><td><code>LINE_CHANNEL_ACCESS_TOKEN</code></td><td>LINE Messaging API アクセストークン</td><td>Secret Manager（Cloud Run のサービスの設定から参照）</td></tr>
+          <tr><td><code>GOOGLE_CALENDAR_WEBHOOK_TOKEN</code></td><td>Push Notifications チャンネル検証トークン</td><td>Secret Manager（Cloud Run のサービスの設定から参照）</td></tr>
           <tr><td><code>NEXT_PUBLIC_FIREBASE_*</code></td><td>Firebase SDK 設定（apiKey, authDomain 等）</td><td><code>.env.local</code>（公開可）</td></tr>
         </tbody>
       </table>
@@ -513,8 +513,7 @@
 
     <div class="section">
       <div class="spec-header"><div class="spec-icon spec-icon-blue">🚀</div><div class="spec-title">デプロイフロー概要</div></div>
-      <div class="warn-box" style="margin-bottom:14px;"><strong>このタブは予定の構成です（まだ設定していません）。</strong>今は App Hosting との連携も自動デプロイも無く、<code>main</code> に入れてもアプリはデプロイされません。今の運用（作業ブランチ → <code>develop</code> → <code>main</code>、本番へのデプロイは承認を得て手で行う）は <a href="https://github.com/togawa-design/ats-wireframe/blob/main/CONTRIBUTING.md">CONTRIBUTING.md</a> を見てください。</div>
-      <div class="info-box" style="margin-bottom:14px;">Firebase App Hosting は GitHub リポジトリと直接連携。<code>main</code> ブランチへのマージで本番自動デプロイ。</div>
+      <div class="warn-box" style="margin-bottom:14px;"><strong>このタブは予定の構成です（まだ設定していません）。</strong>本番は Cloud Run（東京）に決まりました（2026-12-30、ADR-0003 の追記）。下の表は App Hosting を前提にした決定前の案で、Cloud Run でのデプロイの流れはこれから決めます。今は自動デプロイは無く、<code>main</code> に入れてもアプリはデプロイされません。今の運用（作業ブランチ → <code>develop</code> → <code>main</code>、本番へのデプロイは承認を得て手で行う）は <a href="https://github.com/togawa-design/ats-wireframe/blob/main/CONTRIBUTING.md">CONTRIBUTING.md</a> を見てください。</div>
       <table>
         <thead><tr><th style="width:50px;">STEP</th><th style="width:180px;">操作</th><th>内容</th><th style="width:120px;">環境</th></tr></thead>
         <tbody>

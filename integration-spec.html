@@ -502,7 +502,7 @@
         <tbody>
           <tr><td>使用ライブラリ</td><td><code>nodemailer</code>（npm）</td></tr>
           <tr><td>ATS 内部エンドポイント</td><td><span class="endpoint">POST /api/email/send</span><br>body: <code>{to, subject, body_html, attachments?: [{filename, content_base64}]}</code></td></tr>
-          <tr><td>SMTP 認証情報の管理</td><td>Firebase App Hosting のシークレットに格納（<code>SMTP_HOST</code>, <code>SMTP_PORT</code>, <code>SMTP_USER</code>, <code>SMTP_PASS</code>）</td></tr>
+          <tr><td>SMTP 認証情報の管理</td><td>Secret Manager に格納し、Cloud Run のサービスの設定から参照（<code>SMTP_HOST</code>, <code>SMTP_PORT</code>, <code>SMTP_USER</code>, <code>SMTP_PASS</code>）</td></tr>
           <tr><td>合否連絡・内定通知書送信フロー</td><td>SCR-13「合否連絡送信」から呼び出し。内定時は PDF を添付（FR093・FR094）</td></tr>
         </tbody>
       </table>
