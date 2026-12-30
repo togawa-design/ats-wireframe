@@ -3,7 +3,7 @@ import path from "node:path";
 import { test, expect } from "@playwright/test";
 import { parse } from "csv-parse/sync";
 
-// 選択式の集計（生の SQL）と、内定者・承諾者の CSV の分割読み。実際の DB で確かめる。データはすべて架空。
+// 選択式の集計（選択肢ごとの count。制限されたスタッフを含む）と、内定者・承諾者の CSV の分割読み。実際の DB で確かめる。データはすべて架空。
 
 function runDb<T>(run: string, mode: "choices" | "iterate" | "seed-pages" | "cleanup"): T {
   return JSON.parse(
