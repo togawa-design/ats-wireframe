@@ -1314,7 +1314,13 @@
             <tr><td><code>submitted_at</code></td><td>TIMESTAMP</td><td>NO</td><td>DEFAULT CURRENT_TIMESTAMP</td></tr>
           </tbody>
         </table>
-        <div class="info-box" style="margin-top:10px;">個別回答明細はSurveyResponseItemで管理。（旧: answers JSONB カラムは廃止）</div>
+        <table class="idx-table" style="margin-top:12px;">
+          <thead><tr><th style="width:200px;">インデックス</th><th>カラム</th><th>種類</th><th>用途</th></tr></thead>
+          <tbody>
+            <tr><td><code>survey_response_submitted_idx</code></td><td>survey_id, submitted_at DESC, id DESC</td><td>BTREE</td><td>アンケートの詳細で、自由記述を新しい回答から 50 名分ずつ</td></tr>
+          </tbody>
+        </table>
+        <div class="info-box" style="margin-top:10px;">個別回答明細はSurveyResponseItemで管理。（旧: answers JSONB カラムは廃止）<br>PoC（<code>apps/web</code>）は今も回答を <code>answers</code>（JSONB、<code>[{questionId, value}]</code>）にまとめて持ち、SurveyResponseItem には分けていない。選択式の件数は、選択肢ごとに JSONB の包含（<code>@&gt;</code>）で DB が数える（回答を全件読まない）。</div>
       </div>
       <div class="section group-e">
         <div class="tbl-header">

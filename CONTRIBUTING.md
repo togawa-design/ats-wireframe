@@ -14,6 +14,7 @@
 
 - 作業ブランチ → `develop`: **Squash merge**。1機能・1作業 = develop 上の1コミットになるようにする。作業中の細かい「修正」「コメント追加」などの実装途中コミットは残さない。マージしたら作業ブランチは消す。
 - `develop` → `main`: **Merge commit**（`gh pr merge --merge`）。squash にすると main にだけ別のコミットができ、develop と main の履歴がずれて、次の develop → main で衝突しやすくなるため。develop の各コミットはすでに作業ごとに 1 つにまとまっている。
+  - 誤って squash で入れてしまったら、main → develop の PR を作り、**Merge commit** で develop に戻す（中身は同じなのでファイルは変わらず、履歴だけがそろう）。履歴の書き換えや force-push はしない。
 - どの PR も、push・PR の前に `reviewer` のレビュー済みの印が要る（フックで止まる。develop → main も同じ）。
 
 ## ブランチ名
