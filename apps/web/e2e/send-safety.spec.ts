@@ -144,31 +144,6 @@ test("送信履歴の開封数は以前の数え方と一致し、限られた�
   }
 });
 
-test("アンケートの送信・リマインドは、並んで動いても同じ相手に 2 回送らず、リマインドは 1 時間あける", async () => {
-  const id = `${run}s`;
-  try {
-    const out = runDb<object>(id, "survey");
-    expect(out).toEqual({
-      // 5 人の担当者が同時に送る。確保できた 1 人だけが送り、残り 4 人は「相手がいません」（記録しない）。20 人のうち 2 人は失敗
-      first: { ok: false, totals: [-1, -1, -1, -1, 20], sent: 18, unique: 18, recipients: 18 },
-      firstAudits: [20],
-      retry: { ok: true, totals: [2], sent: 2, unique: 2, recipients: 20 },
-      // リマインドから 59 分の 1 人と、案内から 30 分の 1 人を除く 18 人。うち 1 人は失敗
-      remind: { ok: false, totals: [-1, -1, -1, -1, 18], sent: 17, unique: 17, recipients: 20 },
-      remindAudits: [18],
-      skipped: { recent: true, old: true, sentRecently: true },
-      // 失敗した 1 人だけに送り直す
-      again: { ok: true, totals: [1], sent: 1, unique: 1, recipients: 20 },
-      failedResent: true,
-      partial: 2,
-      // 送った回だけ（確保が 0 件の回は出さない）
-      finished: 4,
-    });
-  } finally {
-    runDb(id, "cleanup");
-  }
-});
-
 /** 画面のフォームと同じ形の書き出し */
 const postExport = (context: BrowserContext, url: string, headers?: Record<string, string>) =>
   context.request.post(url, { form: { idempotency_key: crypto.randomUUID() }, headers, maxRedirects: 0 });

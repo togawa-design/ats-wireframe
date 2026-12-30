@@ -9,6 +9,16 @@ import { classifyLineError, multicastText, pushText, remainingMonthlyQuota, type
 import { fillTemplate, hasPlaceholders } from "@/lib/line/template";
 import { BROADCAST_STEP_BUDGET_MS, LEASE_MS, MULTICAST_MAX, PREPARE_BATCH, PUSH_CONCURRENCY, UNKNOWN_AFTER_MS } from "./config";
 import { enqueueJobStep } from "./queue";
+import { isSurveyJobType } from "./line-job-types";
+import {
+  markSurveyRecipientsSent,
+  markSurveyRecipientsUnknown,
+  releaseSurveyRecipients,
+  reserveSurveyRecipients,
+  surveyTargetWhere,
+  syncSurveyRecipientsAfterStop,
+  type SurveyJobParams,
+} from "./survey-job";
 // 型だけ（実行時に runner を読み込まない。runner がこのファイルを読み込むため）
 import type { JobFailureReason, StepResult } from "./runner";
 
@@ -30,6 +40,19 @@ export type BroadcastControls = {
   fail(reason: JobFailureReason): Promise<StepResult>;
   retry(): Promise<StepResult>;
 };
+
+/** LINE で送るジョブの名前（ログの文で使う） */
+function jobName(job: Pick<BackgroundJob, "type">): string {
+  if (job.type === "survey_send") return "アンケートの送信";
+  if (job.type === "survey_remind") return "アンケートのリマインド";
+  return "LINE の一斉送信";
+}
+
+/** ジョブの種類ごとの送信の対象（一斉送信・アンケートの送信・リマインド） */
+function targetWhere(job: BackgroundJob, creator: Parameters<typeof accessibleApplicantWhere>[0]): Prisma.ApplicantWhereInput {
+  if (isSurveyJobType(job.type)) return surveyTargetWhere(job.type, creator, job.params as SurveyJobParams, job.created_at, job.id);
+  return broadcastTargetWhere(creator, job.params as BroadcastParams, job.created_at);
+}
 
 /** 送信の対象（ADR-0003 の流れの 5: ジョブの作成より前に登録された、見てよい、LINE 連携済みの新卒） */
 export function broadcastTargetWhere(
@@ -68,9 +91,15 @@ export async function runBroadcastStep(job: BackgroundJob, token: string, contro
   const creator = await prisma.staff.findUnique({ where: { id: job.created_by } });
   if (!creator || !creator.is_active || !canSendLine(creator)) return controls.fail("creator_not_allowed");
   if (restrictedPositionType(creator) !== ((job.scope as BroadcastScope).positionType ?? null)) return controls.fail("scope_changed");
+  if (isSurveyJobType(job.type)) {
+    // アンケートが消された・下書きに戻された（画面では、動いているジョブがあれば断る）
+    const survey = await prisma.survey.findUnique({ where: { id: (job.params as SurveyJobParams).surveyId }, select: { status: true } });
+    if (!survey || survey.status !== "published") return controls.fail("survey_unavailable");
+  }
 
+  // アンケートの案内は差し込みのない本文（BroadcastParams と同じく text を持つ）
   const params = job.params as BroadcastParams;
-  const where = broadcastTargetWhere(creator, params, job.created_at);
+  const where = targetWhere(job, creator);
   const deadline = Date.now() + BROADCAST_STEP_BUDGET_MS;
   let cursor = (job.prepare_cursor ?? {}) as BroadcastCursor;
 
@@ -118,14 +147,15 @@ export async function runBroadcastStep(job: BackgroundJob, token: string, contro
   }
 
   // 送信
-  const personalized = hasPlaceholders(params.text);
+  // アンケートの本文はタイトルと LIFF の URL を文字のまま送る（タイトルに {{...}} があっても差し込まない。ADR-0003）
+  const personalized = !isSurveyJobType(job.type) && hasPlaceholders(params.text);
   for (;;) {
     if (Date.now() >= deadline) return continueLater(job, token);
     // 一時停止・取り消しで占有が外されていたら、ここでやめる（占有も延ばす）
     if (!(await keepLease(job.id, token, { lease_until: new Date(Date.now() + LEASE_MS) }))) return "skipped";
-    await expireStaleSending(job.id);
+    await expireStaleSending(job.id, job);
 
-    const groups = (await retryGroups(job.id)) ?? (await freshGroups(job, token, params, where, personalized));
+    const groups = (await retryGroups(job)) ?? (await freshGroups(job, token, params, where, personalized));
     if (groups === null) return finishBroadcast(job, token);
     if (groups.length === 0) continue; // 全員が対象外だった。次のまとまりへ
 
@@ -157,7 +187,8 @@ async function keepLease(jobId: string, token: string, data: Prisma.BackgroundJo
  * 前の試行で結果が分からなかった行（sending）を、同じリトライキー・同じ宛先・同じ本文で送り直すまとまり。
  * まとまりの人数が送ったときと違えば（応募者の削除など）、同じキーでは送らず要確認にする。無ければ null。
  */
-async function retryGroups(jobId: string): Promise<Group[] | null> {
+async function retryGroups(job: BackgroundJob): Promise<Group[] | null> {
+  const jobId = job.id;
   const first = await prisma.jobRecipient.findFirst({
     where: { job_id: jobId, status: "sending" },
     orderBy: [{ first_attempted_at: "asc" }, { id: "asc" }],
@@ -175,7 +206,7 @@ async function retryGroups(jobId: string): Promise<Group[] | null> {
     : await prisma.jobRecipient.findMany({ where: { job_id: jobId, status: "sending", retry_key: first.retry_key } });
 
   if (!isPush && rows.length !== first.batch_size) {
-    await settle(jobId, rows.map((r) => r.id), "unknown", "batch_changed");
+    await settle(job, rows.map((r) => r.id), "unknown", "batch_changed");
     return [];
   }
   if (isPush) {
@@ -223,7 +254,7 @@ async function freshGroups(
   });
   const byId = new Map(eligible.map((a) => [a.id, a]));
   const gone = pending.filter((p) => !byId.get(p.applicant_id)?.line_user_id);
-  if (gone.length > 0) await settle(job.id, gone.map((p) => p.id), "skipped", "not_eligible", "pending");
+  if (gone.length > 0) await settle(job, gone.map((p) => p.id), "skipped", "not_eligible", "pending");
 
   const rows = pending
     .filter((p) => byId.get(p.applicant_id)?.line_user_id)
@@ -243,7 +274,7 @@ async function freshGroups(
     : [{ retryKey: randomUUID(), mode: "multicast", rows, fresh: true }];
   const groups: Group[] = [];
   for (const group of planned) {
-    const claimed = await claim(job.id, token, group, personalized);
+    const claimed = await claim(job, token, group, personalized);
     if (claimed) groups.push(claimed);
   }
   return groups;
@@ -254,16 +285,57 @@ async function freshGroups(
  * 占有を持っている間に、まだ未送信の行だけを確保し、確保できた行だけのまとまりを返す
  * （取り消し・一時停止・ほかの呼び出しが先に動いていたら送らない）。1 行も確保できなければ null。
  */
-async function claim(jobId: string, token: string, group: Group, storeContent: boolean): Promise<Group | null> {
-  const ids = group.rows.map((r) => r.id);
-  const to = group.rows.map((r) => r.to);
-  const contents = group.rows.map((r) => (storeContent ? r.content : null));
+async function claim(job: BackgroundJob, token: string, group: Group, storeContent: boolean): Promise<Group | null> {
+  const jobId = job.id;
+  const claimed = await prisma.$transaction(async (tx) => {
+    // 先に送信先の行を確保する（占有を持っているときだけ）。占有を失った古い呼び出しは、ここで 0 件になり、台帳に触れない
+    const taken = await claimRows(tx, jobId, token, group.retryKey, group.rows, storeContent);
+    if (!isSurveyJobType(job.type) || taken.length === 0) return taken;
+    // アンケートは、確保できた相手の台帳を同じトランザクションで確保する（ほかのジョブが確保した相手・条件を外れた相手には送らない）
+    const takenIds = new Set(taken.map((c) => c.id));
+    const takenRows = group.rows.filter((r) => takenIds.has(r.id));
+    const reserved = await reserveSurveyRecipients(tx, job, takenRows.map((r) => r.applicantId));
+    const lost = takenRows.filter((r) => !reserved.has(r.applicantId)).map((r) => r.id);
+    if (lost.length > 0) {
+      const skipped = await tx.jobRecipient.updateMany({
+        where: { id: { in: lost }, status: "sending", retry_key: group.retryKey },
+        data: { status: "skipped", error_code: "not_eligible", retry_key: null, sent_to: null, content: null, batch_size: null },
+      });
+      if (skipped.count > 0) await tx.backgroundJob.update({ where: { id: jobId }, data: { skipped: { increment: skipped.count } } });
+    }
+    const lostIds = new Set(lost);
+    return taken.filter((c) => !lostIds.has(c.id));
+  });
+  if (claimed.length === 0) return null;
+  if (claimed.length === group.rows.length) return group;
+  // 一部だけ確保できた。人数を書き直し（送り直すときの確かめに使う）、確保できた行だけを送る
+  const kept = new Set(claimed.map((c) => c.id));
+  await prisma.jobRecipient.updateMany({
+    where: { id: { in: [...kept] }, retry_key: group.retryKey, status: "sending" },
+    data: { batch_size: kept.size },
+  });
+  return { ...group, rows: group.rows.filter((r) => kept.has(r.id)) };
+}
+
+/** 未送信の行を sending にして確保する（占有を持っているときだけ）。確保できた行の ID を返す */
+async function claimRows(
+  tx: Prisma.TransactionClient,
+  jobId: string,
+  token: string,
+  retryKey: string,
+  rows: Group["rows"],
+  storeContent: boolean
+): Promise<{ id: string }[]> {
+  if (rows.length === 0) return [];
+  const ids = rows.map((r) => r.id);
+  const to = rows.map((r) => r.to);
+  const contents = rows.map((r) => (storeContent ? r.content : null));
   const now = new Date();
-  const claimed = await prisma.$queryRaw<{ id: string }[]>`
+  return tx.$queryRaw<{ id: string }[]>`
     UPDATE "JobRecipient" AS r
     SET status = 'sending'::job_recipient_status,
-        retry_key = ${group.retryKey}::uuid,
-        batch_size = ${group.rows.length},
+        retry_key = ${retryKey}::uuid,
+        batch_size = ${rows.length},
         sent_to = v.sent_to,
         content = v.content,
         first_attempted_at = COALESCE(r.first_attempted_at, ${now}),
@@ -274,15 +346,6 @@ async function claim(jobId: string, token: string, group: Group, storeContent: b
       AND r.status = 'pending'::job_recipient_status
       AND EXISTS (SELECT 1 FROM "BackgroundJob" j WHERE j.id = ${jobId}::uuid AND j.lease_token = ${token}::uuid)
     RETURNING r.id`;
-  if (claimed.length === 0) return null;
-  if (claimed.length === group.rows.length) return group;
-  // 一部だけ確保できた。人数を書き直し（送り直すときの確かめに使う）、確保できた行だけを送る
-  const kept = new Set(claimed.map((c) => c.id));
-  await prisma.jobRecipient.updateMany({
-    where: { id: { in: [...kept] }, retry_key: group.retryKey, status: "sending" },
-    data: { batch_size: kept.size },
-  });
-  return { ...group, rows: group.rows.filter((r) => kept.has(r.id)) };
 }
 
 /** 1 つのまとまりを送り、結果を書く */
@@ -310,12 +373,12 @@ async function sendGroup(job: BackgroundJob, token: string, params: BroadcastPar
         await splitIntoPushes(group, params.text);
         return { kind: "split" };
       }
-      await settle(job.id, group.rows.map((r) => r.id), "failed", "rejected", "sending");
+      await settle(job, group.rows.map((r) => r.id), "failed", "rejected", "sending");
       return { kind: "ok" };
     }
     // 受け付けられていない（レート・当月の上限・設定の誤り）なら、初めての試行の行は未送信に戻す。
     // 500・時間切れは届いたか分からないので sending のまま（同じキーで送り直す）
-    if (group.fresh && failure !== "transient") await releaseToPending(token, group);
+    if (group.fresh && failure !== "transient") await releaseToPending(job, token, group);
     return { kind: "stop", failure };
   }
   return markSent(job, params, group);
@@ -337,10 +400,15 @@ async function splitIntoPushes(group: Group, text: string): Promise<void> {
 }
 
 /** 受け付けられていない初めての試行を、未送信に戻す（占有を持っているときだけ。引き継いだ呼び出しの行を戻さない） */
-async function releaseToPending(token: string, group: Group): Promise<void> {
-  await prisma.jobRecipient.updateMany({
-    where: { id: { in: group.rows.map((r) => r.id) }, status: "sending", retry_key: group.retryKey, job: { lease_token: token } },
-    data: { status: "pending", retry_key: null, batch_size: null, sent_to: null, content: null, first_attempted_at: null },
+async function releaseToPending(job: BackgroundJob, token: string, group: Group): Promise<void> {
+  await prisma.$transaction(async (tx) => {
+    const released = await tx.jobRecipient.updateManyAndReturn({
+      where: { id: { in: group.rows.map((r) => r.id) }, status: "sending", retry_key: group.retryKey, job: { lease_token: token } },
+      data: { status: "pending", retry_key: null, batch_size: null, sent_to: null, content: null, first_attempted_at: null },
+      select: { applicant_id: true },
+    });
+    // アンケートは台帳の確保も外す（次に送るときに取り直す）
+    if (isSurveyJobType(job.type)) await releaseSurveyRecipients(tx, job, released.map((r) => r.applicant_id));
   });
 }
 
@@ -358,6 +426,12 @@ async function markSent(job: BackgroundJob, params: BroadcastParams, group: Grou
       RETURNING id`;
     if (updated.length === 0) return;
     const sentIds = new Set(updated.map((u) => u.id));
+    if (isSurveyJobType(job.type)) {
+      // アンケートは台帳を受付済みにする（送信履歴の LineMessage は今までどおり書かない）
+      await markSurveyRecipientsSent(tx, job, group.rows.filter((r) => sentIds.has(r.id)).map((r) => r.applicantId));
+      await tx.backgroundJob.update({ where: { id: job.id }, data: { succeeded: { increment: updated.length }, attempts: 0 } });
+      return;
+    }
     const broadcast = await tx.lineBroadcast.findUnique({ where: { job_id: job.id }, select: { id: true } });
     // 履歴は今もいる応募者の分だけ（消えた応募者の分を書くと外部キーで全体が戻り、受け付けられた人まで要確認になる）
     const alive = new Set(
@@ -392,33 +466,44 @@ const COUNTER: Partial<Record<JobRecipientStatus, "failed" | "unknown" | "skippe
   skipped: "skipped",
 };
 
-/** 行を失敗・要確認・対象外にして、ジョブの件数を足す（件数は終わるときに数え直す） */
+/** 行を失敗・要確認・対象外にして、ジョブの件数を足す（件数は終わるときに数え直す）。アンケートは台帳も合わせる */
 async function settle(
-  jobId: string,
+  job: BackgroundJob,
   ids: string[],
   status: "failed" | "unknown" | "skipped",
   code: RecipientErrorCode,
   from?: JobRecipientStatus
 ): Promise<number> {
   if (ids.length === 0) return 0;
-  const updated = await prisma.jobRecipient.updateMany({
-    where: { id: { in: ids }, ...(from ? { status: from } : { status: { in: ["pending", "sending"] } }) },
-    data: { status, error_code: code },
+  return prisma.$transaction(async (tx) => {
+    const updated = await tx.jobRecipient.updateManyAndReturn({
+      where: { id: { in: ids }, ...(from ? { status: from } : { status: { in: ["pending", "sending"] } }) },
+      data: { status, error_code: code },
+      select: { applicant_id: true },
+    });
+    if (updated.length === 0) return 0;
+    await tx.backgroundJob.update({ where: { id: job.id }, data: { [COUNTER[status]!]: { increment: updated.length } } });
+    if (isSurveyJobType(job.type)) {
+      const applicantIds = updated.map((u) => u.applicant_id);
+      if (status === "unknown") await markSurveyRecipientsUnknown(tx, job, applicantIds);
+      else await releaseSurveyRecipients(tx, job, applicantIds);
+    }
+    return updated.length;
   });
-  if (updated.count > 0) {
-    await prisma.backgroundJob.update({ where: { id: jobId }, data: { [COUNTER[status]!]: { increment: updated.count } } });
-  }
-  return updated.count;
 }
 
 /** 結果が分からないまま 23 時間を超えた行は要確認にする（リトライキーが切れると二重に届くため、送らない） */
-export async function expireStaleSending(jobId: string): Promise<number> {
-  const updated = await prisma.jobRecipient.updateMany({
+export async function expireStaleSending(jobId: string, known?: BackgroundJob): Promise<number> {
+  const updated = await prisma.jobRecipient.updateManyAndReturn({
     where: { job_id: jobId, status: "sending", first_attempted_at: { lt: new Date(Date.now() - UNKNOWN_AFTER_MS) } },
     data: { status: "unknown", error_code: "expired" },
+    select: { applicant_id: true },
   });
-  if (updated.count > 0) await prisma.backgroundJob.update({ where: { id: jobId }, data: { unknown: { increment: updated.count } } });
-  return updated.count;
+  if (updated.length === 0) return 0;
+  await prisma.backgroundJob.update({ where: { id: jobId }, data: { unknown: { increment: updated.length } } });
+  const job = known ?? (await prisma.backgroundJob.findUnique({ where: { id: jobId } }));
+  if (job && isSurveyJobType(job.type)) await markSurveyRecipientsUnknown(prisma, job, updated.map((u) => u.applicant_id));
+  return updated.length;
 }
 
 /**
@@ -457,6 +542,9 @@ export async function stopRecipients(jobId: string, code: "stopped" | "cancelled
     data: { status: "skipped", error_code: code },
   });
   await prisma.jobRecipient.updateMany({ where: { job_id: jobId, status: "sending" }, data: { status: "unknown", error_code: "stopped" } });
+  // アンケートは台帳を送信先の状態に合わせる（送らなかった相手の確保を外し、要確認は要確認に）
+  const job = await prisma.backgroundJob.findUnique({ where: { id: jobId } });
+  if (job && isSurveyJobType(job.type)) await syncSurveyRecipientsAfterStop(job);
   await recountBroadcast(jobId);
 }
 
@@ -471,10 +559,10 @@ async function pauseJob(job: BackgroundJob, token: string, reason: BroadcastPaus
     await logSecurityEvent({
       event: "job.paused",
       result: "failure",
-      // 設定の誤りは通知が要る（ERROR）。当月の上限は画面で担当者が気づいて直す（WARNING）
-      severity: reason === "quota_exceeded" ? "WARNING" : "ERROR",
+      // LINE の設定の誤り（認証・設定なし）だけ通知が要る（ERROR）。それ以外（当月の上限など）は画面で担当者が気づいて直す（WARNING）
+      severity: reason === "line_auth_error" || reason === "line_not_configured" ? "ERROR" : "WARNING",
       reason,
-      message: "LINE の一斉送信を一時停止しました",
+      message: `${jobName(job)}を一時停止しました`,
       staffId: job.created_by,
       jobType: job.type,
       jobId: job.id,
@@ -522,12 +610,13 @@ async function finishBroadcast(job: BackgroundJob, token: string): Promise<StepR
   });
   if (done.count === 0) return "skipped";
   const total = counts.sent + counts.failed + counts.unknown + counts.skipped;
-  const broadcast = await prisma.lineBroadcast.findUnique({ where: { job_id: job.id }, select: { id: true } });
+  const survey = isSurveyJobType(job.type);
+  const broadcast = survey ? null : await prisma.lineBroadcast.findUnique({ where: { job_id: job.id }, select: { id: true } });
   const troubled = counts.failed + counts.unknown;
   await logSecurityEvent({
     event: "job.finished",
     result: "success",
-    message: "LINE の一斉送信を終えました",
+    message: `${jobName(job)}を終えました`,
     staffId: job.created_by,
     jobType: job.type,
     jobId: job.id,
@@ -535,16 +624,16 @@ async function finishBroadcast(job: BackgroundJob, token: string): Promise<StepR
     succeeded: counts.sent,
     failed: counts.failed,
   });
-  // 監視の項目（kanshi）: 一斉送信の結果の件数。失敗・要確認があれば WARNING（通知はしない）
+  // 監視の項目（kanshi）: LINE の送信の結果の件数。失敗・要確認があれば WARNING（通知はしない）
   await logSecurityEvent({
     event: "line.sent",
     result: troubled > 0 ? "failure" : "success",
     severity: troubled > 0 ? "WARNING" : "INFO",
     reason: troubled > 0 ? "partial_failure" : undefined,
-    message: `一斉送信を終えました（受付 ${counts.sent} 件・失敗 ${counts.failed} 件・要確認 ${counts.unknown} 件）`,
+    message: `${jobName(job)}を終えました（受付 ${counts.sent} 件・失敗 ${counts.failed} 件・要確認 ${counts.unknown} 件）`,
     staffId: job.created_by,
-    targetType: "LineBroadcast",
-    targetId: broadcast?.id,
+    targetType: survey ? "Survey" : "LineBroadcast",
+    targetId: survey ? (job.params as SurveyJobParams).surveyId : broadcast?.id,
     jobType: job.type,
     jobId: job.id,
     total,

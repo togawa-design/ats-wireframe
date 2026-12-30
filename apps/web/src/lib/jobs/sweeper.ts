@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { logSecurityEvent } from "@/lib/security-log";
 import { MAX_ATTEMPTS, PAUSED_MAX_MS, QUEUED_MAX_WAIT_MS, RECIPIENT_RETENTION_MS, STALL_MS } from "./config";
 import { expireStaleSending, stopRecipients } from "./broadcast-job";
+import { isLineJobType, LINE_JOB_TYPES } from "./line-job-types";
 import { deleteExportCsv } from "./export-storage";
 import { enqueueJobStep } from "./queue";
 import { logJobFailed, removeExportFile } from "./runner";
@@ -59,7 +60,7 @@ export async function runSweep(now = new Date()): Promise<SweepResult> {
       });
       if (updated.count > 0) {
         if (job.file_path) await removeExportFile(job, job.file_path);
-        if (job.type === "line_broadcast") await stopRecipients(job.id, "stopped");
+        if (isLineJobType(job.type)) await stopRecipients(job.id, "stopped");
         await logJobFailed(job, "stalled");
         result.failed++;
       }
@@ -135,11 +136,11 @@ export async function runSweep(now = new Date()): Promise<SweepResult> {
   return result;
 }
 
-/** 一斉送信の後片付け（runSweep の 3） */
+/** LINE で送るジョブ（一斉送信・アンケート）の後片付け（runSweep の 3） */
 async function sweepBroadcasts(now: Date, result: SweepResult): Promise<void> {
   // 一時停止中のジョブ。動いているジョブは、送信の本体が毎回要確認への切り替えをする
   const paused = await prisma.backgroundJob.findMany({
-    where: { type: "line_broadcast", status: "paused" },
+    where: { type: { in: [...LINE_JOB_TYPES] }, status: "paused" },
     select: { id: true, type: true, created_by: true, updated_at: true, paused_at: true },
     orderBy: { updated_at: "asc" },
     take: BATCH,
@@ -158,7 +159,7 @@ async function sweepBroadcasts(now: Date, result: SweepResult): Promise<void> {
           event: "job.cancelled",
           result: "success",
           reason: "paused_too_long",
-          message: "一時停止のまま 30 日を超えた一斉送信を取り消しました",
+          message: "一時停止のまま 30 日を超えた LINE の送信を取り消しました",
           staffId: job.created_by,
           jobType: job.type,
           jobId: job.id,
@@ -172,9 +173,10 @@ async function sweepBroadcasts(now: Date, result: SweepResult): Promise<void> {
   // 取り消した・失敗したジョブに残っている未送信・送信中の相手を片付ける（取り消しの操作は状態だけを変えるため）
   const leftovers = await prisma.backgroundJob.findMany({
     where: {
-      type: "line_broadcast",
+      type: { in: [...LINE_JOB_TYPES] },
       status: { in: ["cancelled", "failed"] },
-      recipients: { some: { status: { in: ["pending", "sending"] } } },
+      // アンケートは、送信先の後始末の後に台帳の後始末の前で落ちると、台帳に送信中が残る。それも拾う
+      OR: [{ recipients: { some: { status: { in: ["pending", "sending"] } } } }, { survey_recipients: { some: { status: "sending" } } }],
     },
     select: { id: true, status: true },
     orderBy: { updated_at: "asc" },
@@ -188,7 +190,7 @@ async function sweepBroadcasts(now: Date, result: SweepResult): Promise<void> {
   const cutoff = new Date(now.getTime() - RECIPIENT_RETENTION_MS);
   const expired = await prisma.backgroundJob.findMany({
     where: {
-      type: "line_broadcast",
+      type: { in: [...LINE_JOB_TYPES] },
       status: { in: ["completed", "failed", "cancelled"] },
       finished_at: { lt: cutoff },
       recipients: { some: {} },

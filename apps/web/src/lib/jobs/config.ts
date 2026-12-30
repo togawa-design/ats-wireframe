@@ -61,3 +61,5 @@ export const UNKNOWN_AFTER_MS = 23 * 60 * 60_000;
 export const RECIPIENT_RETENTION_MS = 30 * 24 * 60 * 60_000;
 /** 一時停止のまま、これを超えたら取り消す（古い本文を後から送らないように） */
 export const PAUSED_MAX_MS = 30 * 24 * 60 * 60_000;
+/** アンケートのリマインドを、案内やリマインドの後に続けて送らない間隔 */
+export const REMIND_INTERVAL_MS = 60 * 60_000;

@@ -7,6 +7,8 @@ import type { ExportDefinition, ExportParams, ExportScope } from "@/lib/export/d
 import { restrictedPositionType } from "@/lib/permissions";
 import { broadcastTargetWhere, type BroadcastParams, type BroadcastScope } from "./broadcast-job";
 import { enqueueJobStep } from "./queue";
+import { lockActiveSurveyJob, surveyTargetWhere, type SurveyJobParams } from "./survey-job";
+import type { SurveyJobType } from "./line-job-types";
 
 type Staff = { id: string; role: string };
 type BroadcastStaff = Parameters<typeof broadcastTargetWhere>[0] & Staff;
@@ -195,4 +197,102 @@ export async function createBroadcastJob(
 function sameBroadcast(job: { type: string; params: unknown }, params: BroadcastParams): boolean {
   const saved = (job.params ?? {}) as Partial<BroadcastParams>;
   return job.type === "line_broadcast" && saved.text === params.text && (saved.tagId ?? null) === params.tagId;
+}
+
+/** アンケートのジョブを作れなかった理由 */
+export type SurveyJobCreateFailure =
+  | { ok: false; reason: "rate_limited" | "invalid" | "no_recipients" }
+  /** 同じアンケートの同じ種類（送信・リマインド）のジョブが、まだ終わっていない */
+  | { ok: false; reason: "running"; jobId: string };
+
+type SurveyStart =
+  | { running: string }
+  | { sameKey: { id: string; type: string; params: unknown } }
+  | { job: { id: string; next_seq: number; attempts: number } };
+
+/**
+ * アンケートの送信・リマインドのジョブを作る（ADR-0003 の 4 つ目）。送信先を数えたり作ったりはしない（ワーカーの準備で行う）。
+ * - 同じ操作の ID で 2 回呼ばれたら、同じジョブを返す（回数も使わない）
+ * - 送れる相手が 1 人もいなければ作らない（回数も使わない）
+ * - 動いているジョブは、アンケートと種類ごとに 1 つ（ADR-0003 の二重に送らないこと）。
+ *   担当者ごとのロック（回数の制限）に加えて、アンケートごとのロックの中で確かめる（別の担当者が同時に押しても 1 つ）
+ * - 回数の制限（一斉送信と同じ枠）を確かめ、ジョブと監査ログを同じトランザクションで書く
+ */
+export async function createSurveyJob(
+  staff: BroadcastStaff,
+  type: SurveyJobType,
+  params: SurveyJobParams,
+  idempotencyKey: string
+): Promise<{ ok: true; jobId: string } | SurveyJobCreateFailure> {
+  const existing = await findByKey(staff.id, idempotencyKey);
+  if (existing) return sameSurveyJob(existing, type, params) ? { ok: true, jobId: existing.id } : { ok: false, reason: "invalid" };
+
+  const anyone = await prisma.applicant.findFirst({ where: surveyTargetWhere(type, staff, params, new Date()), select: { id: true } });
+  if (!anyone) return { ok: false, reason: "no_recipients" };
+
+  const scope: BroadcastScope = { positionType: restrictedPositionType(staff) };
+  let started;
+  try {
+    started = await withRateLimit<SurveyStart>(
+      staff,
+      RATE_RULES.lineBroadcast,
+      async (tx) => {
+        const job = await tx.backgroundJob.create({
+          data: { type, created_by: staff.id, idempotency_key: idempotencyKey, params, scope, target_id: params.surveyId },
+          select: { id: true, next_seq: true, attempts: true },
+        });
+        return { job };
+      },
+      // 回数の制限はアンケートの line_send で数える（一斉送信と同じ枠）
+      (value) =>
+        !("job" in value)
+          ? null
+          : {
+              targetType: "Survey",
+              targetId: params.surveyId,
+              afterValue: { kind: type === "survey_send" ? "send" : "remind", job_id: value.job.id },
+            },
+      async (tx) => {
+        const sameKey = await tx.backgroundJob.findUnique({
+          where: { created_by_idempotency_key: { created_by: staff.id, idempotency_key: idempotencyKey } },
+          select: { id: true, type: true, params: true },
+        });
+        if (sameKey) return { sameKey };
+        // アンケートごとのロック（トランザクションの終わりまで）。別の担当者の同時の要求も、ここで 1 つずつになる
+        const running = await lockActiveSurveyJob(tx, type, params.surveyId);
+        return running ? { running } : null;
+      }
+    );
+  } catch (e) {
+    if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") {
+      const raced = await findByKey(staff.id, idempotencyKey);
+      if (raced) return sameSurveyJob(raced, type, params) ? { ok: true, jobId: raced.id } : { ok: false, reason: "invalid" };
+    }
+    throw e;
+  }
+  if (!started.ok) return { ok: false, reason: "rate_limited" };
+  const value = started.value;
+  if ("running" in value) return { ok: false, reason: "running", jobId: value.running };
+  if ("sameKey" in value) return sameSurveyJob(value.sameKey, type, params) ? { ok: true, jobId: value.sameKey.id } : { ok: false, reason: "invalid" };
+
+  const { job } = value;
+  try {
+    await enqueueJobStep({ jobId: job.id, seq: job.next_seq, attempt: job.attempts }, type);
+  } catch {
+    await logSecurityEvent({
+      event: "job.enqueue_failed",
+      result: "failure",
+      severity: "ERROR",
+      message: "ジョブをキューに積めませんでした（掃除役が積み直す）",
+      staffId: staff.id,
+      jobType: type,
+      jobId: job.id,
+    });
+  }
+  return { ok: true, jobId: job.id };
+}
+
+function sameSurveyJob(job: { type: string; params: unknown }, type: SurveyJobType, params: SurveyJobParams): boolean {
+  const saved = (job.params ?? {}) as Partial<SurveyJobParams>;
+  return job.type === type && saved.surveyId === params.surveyId && (saved.tagId ?? null) === params.tagId;
 }

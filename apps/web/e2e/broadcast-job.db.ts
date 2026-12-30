@@ -15,6 +15,7 @@ process.env.FIREBASE_AUTH_EMULATOR_HOST ||= "localhost:9099";
 delete process.env.K_SERVICE;
 delete process.env.JOBS_QUEUE_MODE;
 process.env.LINE_CHANNEL_ACCESS_TOKEN = "fake-token-for-test";
+process.env.NEXT_PUBLIC_SURVEY_LIFF_ID = "fake-liff-id";
 
 const stub = (request: string, exports: object) => {
   const id = require.resolve(request);
@@ -130,6 +131,7 @@ async function main() {
   const { runSweep } = await import("../src/lib/jobs/sweeper");
   const { recountBroadcast, stopRecipients } = await import("../src/lib/jobs/broadcast-job");
   const actions = await import("../src/app/(app)/jobs/[id]/actions");
+  const surveyActions = await import("../src/app/(app)/masters/surveys/actions");
 
   let seq = 0;
   const createStaff = (role: "admin" | "recruiter" = "admin", access: "both" | "sogo" | "gino" = "both") => {
@@ -211,6 +213,53 @@ async function main() {
       throw e;
     }
   };
+
+  /** 公開中の架空のアンケートと、その送信・リマインドを動かすための道具 */
+  async function surveyKit(n: number) {
+    line.reset();
+    const a = await audience(n);
+    const survey = await prisma.survey.create({ data: { title: `${prefix}survey-${seq++}`, questions: [], status: "published" } });
+    const applicants = await Promise.all(
+      Array.from({ length: n }, (_, i) => prisma.applicant.findFirstOrThrow({ where: { line_user_id: `${a.lineId}${i + 1}` } }))
+    );
+    const ids = applicants.map((x) => x.id);
+    const start = async (type: "survey_send" | "survey_remind") => {
+      const staff = await createStaff("admin");
+      currentStaff = staff;
+      const f = new FormData();
+      f.set("idempotency_key", crypto.randomUUID());
+      if (type === "survey_send") f.set("tag_id", a.tag.id);
+      const action = type === "survey_send" ? surveyActions.startSurveySend : surveyActions.startSurveyRemind;
+      return { staff, result: await action(survey.id, f) };
+    };
+    const started = async (type: "survey_send" | "survey_remind") => {
+      const { staff, result } = await start(type);
+      if (!result.ok) throw new Error(result.error);
+      return { staff, id: result.jobId };
+    };
+    /** 案内を 2 時間前に受け付けた状態の台帳を直接作る */
+    const sentLedger = () =>
+      prisma.surveyRecipient.createMany({
+        data: ids.map((applicant_id) => ({ survey_id: survey.id, applicant_id, status: "sent" as const, sent_at: new Date(Date.now() - 7_200_000) })),
+      });
+    /** 台帳を応募者の順（1 人目から）に並べて返す */
+    const ledger = async () => {
+      const rows = await prisma.surveyRecipient.findMany({ where: { survey_id: survey.id } });
+      return ids.map((id) => rows.find((r) => r.applicant_id === id) ?? null);
+    };
+    return { ...a, survey, ids, start, started, sentLedger, ledger };
+  }
+
+  /** 次の 1 回のトランザクションの直前に処理を差し込む（送信先の確保の直前で、古い呼び出しを止めるため） */
+  function beforeNextTransaction(hook: () => Promise<void>) {
+    const client = (globalThis as unknown as { prisma: { $transaction: (...args: unknown[]) => Promise<unknown> } }).prisma;
+    const original = client.$transaction;
+    client.$transaction = async (...args: unknown[]) => {
+      client.$transaction = original;
+      await hook();
+      return original.apply(client, args);
+    };
+  }
 
   const scenarios: Record<string, () => Promise<unknown>> = {
     /** 1,201 人: 準備は 1,000 件ずつ、multicast は 500 人まで。送る前にキーと宛先が DB にある */
@@ -595,8 +644,524 @@ async function main() {
       return { result, job, remaining: job.total - job.succeeded - job.failed - job.unknown - job.skipped };
     },
 
+    /**
+     * アンケートの送信・リマインド（ADR-0003 の 4 つ目）: 同時に押しても 1 つのジョブ、同じ相手に 2 回送らない、
+     * 失敗した相手は台帳から外れて次の送信の対象、リマインドは受付済みの未回答者に 1 時間あけて送る
+     */
+    async surveys() {
+      line.reset();
+      enqueued.length = 0;
+      logs.length = 0;
+      const a = await audience(20);
+      const survey = await prisma.survey.create({ data: { title: `${prefix}survey`, questions: [], status: "published" } });
+      const lineId = (i: number) => `${a.lineId}${i}`;
+      const ledger = async () =>
+        Object.fromEntries(
+          (await prisma.surveyRecipient.groupBy({ by: ["status"], where: { survey_id: survey.id }, _count: { _all: true } })).map((g) => [
+            g.status,
+            g._count._all,
+          ])
+        );
+      const counts = async (id: string) => {
+        const job = await getJob(id);
+        return { status: job.status, reason: job.pause_reason, total: job.total, succeeded: job.succeeded, failed: job.failed, skipped: job.skipped, unknown: job.unknown };
+      };
+      /** 別々の担当者・別々の操作の ID で、同時に押す */
+      const together = async (start: (id: string, f: FormData) => Promise<{ ok: boolean }>, n: number, tag = true) => {
+        const staffs = [];
+        for (let i = 0; i < n; i++) staffs.push(await createStaff("recruiter"));
+        const results = await Promise.all(
+          staffs.map((st) => {
+            currentStaff = st;
+            const f = new FormData();
+            f.set("idempotency_key", crypto.randomUUID());
+            if (tag) f.set("tag_id", a.tag.id);
+            return start(survey.id, f);
+          })
+        );
+        const ok = results.filter((r): r is { ok: true; jobId: string } => r.ok);
+        const running = results.filter((r) => !r.ok && (r as { runningJobId?: string }).runningJobId === ok[0]?.jobId);
+        return { ok: ok.length, running: running.length, jobId: ok[0]?.jobId };
+      };
+      const runToEnd = async (id: string) => {
+        for (let i = 0; i < 6; i++) {
+          if (!["queued", "running"].includes((await getJob(id)).status)) return;
+          await step(id);
+        }
+      };
+      const audits = async (kind: string) =>
+        (await prisma.auditLog.findMany({ where: { target_type: "Survey", target_id: survey.id, action: "line_send" } }))
+          .map((x) => x.after_value as { kind?: string })
+          .filter((v) => v.kind === kind).length;
+
+      // 送信: 5 人が同時に押す → ジョブは 1 つ。20 人のうち 2 人は不正な宛先で失敗
+      const bad = new Set([lineId(1), lineId(2)]);
+      line.handler = (req) => (req.path === "multicast" && req.to.some((t) => bad.has(t))) || (req.path === "push" && bad.has(req.to[0])) ? { status: 400, body: {} } : undefined;
+      const send = await together(surveyActions.startSurveySend, 5);
+      await runToEnd(send.jobId!);
+      const sendText = line.requests.find((r) => r.status === 200)?.text ?? "";
+      const first = {
+        ...send,
+        audits: await audits("send"),
+        job: await counts(send.jobId!),
+        ledger: await ledger(),
+        maxDelivered: maxDelivered(),
+        text: sendText === `アンケート「${prefix}survey」にご協力ください。\nhttps://liff.line.me/fake-liff-id?surveyId=${survey.id}`,
+        lineMessages: await prisma.lineMessage.count({ where: { applicant: { email: { startsWith: a.mail } } } }),
+      };
+
+      // 失敗した 2 人は台帳から外れるので、次の送信の対象になる。受付済みの 18 人には送らない
+      line.reset();
+      const retry = await together(surveyActions.startSurveySend, 1);
+      await runToEnd(retry.jobId!);
+      const second = { job: await counts(retry.jobId!), ledger: await ledger(), delivered: [...line.delivered.keys()].sort() };
+      // 全員に送ったあとは、送る相手がいない
+      currentStaff = await createStaff("recruiter");
+      const noneForm = new FormData();
+      noneForm.set("idempotency_key", crypto.randomUUID());
+      noneForm.set("tag_id", a.tag.id);
+      const none = await surveyActions.startSurveySend(survey.id, noneForm);
+
+      // リマインド: 案内は 2 時間前。1 人目はリマインドから 59 分（対象外）、2 人目は 61 分（対象）、4 人目は案内から 30 分（対象外）
+      // 5 人目は回答済み（対象外）
+      const at = (minutes: number) => new Date(Date.now() - minutes * 60_000);
+      const by = (i: number) => ({ survey_id: survey.id, applicant: { line_user_id: lineId(i) } });
+      await prisma.surveyRecipient.updateMany({ where: { survey_id: survey.id }, data: { sent_at: at(120) } });
+      await prisma.surveyRecipient.updateMany({ where: by(1), data: { reminded_at: at(59) } });
+      await prisma.surveyRecipient.updateMany({ where: by(2), data: { reminded_at: at(61) } });
+      await prisma.surveyRecipient.updateMany({ where: by(4), data: { sent_at: at(30) } });
+      const responder = await prisma.applicant.findFirstOrThrow({ where: { line_user_id: lineId(5) } });
+      await prisma.surveyResponse.create({ data: { survey_id: survey.id, applicant_id: responder.id, answers: [] } });
+      line.reset();
+      const failRemind = lineId(3);
+      line.handler = (req) => (req.path === "multicast" && req.to.includes(failRemind)) || (req.path === "push" && req.to[0] === failRemind) ? { status: 400, body: {} } : undefined;
+      const remind = await together(surveyActions.startSurveyRemind, 5, false);
+      await runToEnd(remind.jobId!);
+      const remindedOf = async (i: number) => (await prisma.surveyRecipient.findFirstOrThrow({ where: by(i) })).reminded_at;
+      const third = {
+        ...remind,
+        audits: await audits("remind"),
+        job: await counts(remind.jobId!),
+        skipped: { recent: !line.delivered.has(lineId(1)), old: line.delivered.has(lineId(2)), sentRecently: !line.delivered.has(lineId(4)), answered: !line.delivered.has(lineId(5)) },
+        remindText: (line.requests.find((r) => r.status === 200)?.text ?? "").startsWith("【リマインド】"),
+        // 送れなかった相手は reminded_at を消す（すぐにやり直せる）。送れた相手は残る
+        failedCleared: (await remindedOf(3)) === null,
+        sentKept: (await remindedOf(6)) !== null,
+      };
+      line.reset();
+      const again = await together(surveyActions.startSurveyRemind, 1, false);
+      await runToEnd(again.jobId!);
+      const fourth = { job: await counts(again.jobId!), delivered: [...line.delivered.keys()] };
+
+      // 送っている途中で下書きに戻された（直接 DB で）→ 送らずに止める
+      line.reset();
+      const b = await audience(3);
+      const other = await prisma.survey.create({ data: { title: `${prefix}survey2`, questions: [], status: "published" } });
+      currentStaff = await createStaff("recruiter");
+      const f = new FormData();
+      f.set("idempotency_key", crypto.randomUUID());
+      f.set("tag_id", b.tag.id);
+      const started = await surveyActions.startSurveySend(other.id, f);
+      const otherJob = started.ok ? started.jobId : "";
+      // 動いている間は、削除も下書きに戻すこともできない
+      currentStaff = await createStaff("admin");
+      const unpublishBlocked = await surveyActions.unpublishSurvey(other.id);
+      await surveyActions.deleteSurvey(other.id);
+      const stillThere = (await prisma.survey.count({ where: { id: other.id } })) === 1;
+      await prisma.survey.update({ where: { id: other.id }, data: { status: "draft" } });
+      await step(otherJob);
+      const unavailable = {
+        unpublishBlocked,
+        stillThere,
+        job: await counts(otherJob),
+        requests: line.requests.length,
+        ledger: await prisma.surveyRecipient.count({ where: { survey_id: other.id } }),
+        event: events().find((e) => e.event === "job.failed") ?? null,
+      };
+
+      return { first, second, none, third, fourth, unavailable };
+    },
+
+    /** アンケートの送信の、届いたか分からない相手: 台帳に unknown で残り、次の送信の対象にしない。確かめたら受付済みにできる */
+    async surveyUnknown() {
+      line.reset();
+      enqueued.length = 0;
+      const a = await audience(2);
+      const survey = await prisma.survey.create({ data: { title: `${prefix}survey-u`, questions: [], status: "published" } });
+      // 作成・再開を同じ人がするので、1 分に 3 回まで送れる管理者にする
+      const staff = await createStaff("admin");
+      currentStaff = staff;
+      const f = new FormData();
+      f.set("idempotency_key", crypto.randomUUID());
+      f.set("tag_id", a.tag.id);
+      const started = await surveyActions.startSurveySend(survey.id, f);
+      if (!started.ok) throw new Error(started.error);
+      line.handler = () => ({ status: 500 });
+      for (let i = 0; i < 5; i++) await step(started.jobId);
+      line.handler = null;
+      const statusOf = async () =>
+        (await prisma.surveyRecipient.findMany({ where: { survey_id: survey.id }, orderBy: { applicant_id: "asc" } })).map((r) => r.status);
+      const afterStop = { job: (await getJob(started.jobId)).status, ledger: await statusOf() };
+      // 届いたか分からない相手は、新しい送信の対象にしない
+      currentStaff = await createStaff("recruiter");
+      const g = new FormData();
+      g.set("idempotency_key", crypto.randomUUID());
+      g.set("tag_id", a.tag.id);
+      const blocked = await surveyActions.startSurveySend(survey.id, g);
+      // 1 人は届いていたと確かめる → 受付済み。もう 1 人は送り直す → 送れたら受付済み
+      const [x, y] = await prisma.jobRecipient.findMany({ where: { job_id: started.jobId }, orderBy: { id: "asc" } });
+      const delivered = await act(actions.resolveUnknownRecipient, staff, { job_id: started.jobId, recipient_id: x.id, op: "mark_delivered" });
+      const resend = await act(actions.resolveUnknownRecipient, staff, { job_id: started.jobId, recipient_id: y.id, op: "resend_unknown" });
+      const resume = await act(actions.resumeBroadcast, staff, { job_id: started.jobId });
+      line.requests = [];
+      await step(started.jobId);
+      return {
+        afterStop,
+        blocked: blocked.ok ? "ok" : blocked.error,
+        delivered,
+        resend,
+        resume,
+        resent: line.requests.length,
+        job: (await getJob(started.jobId)).status,
+        ledger: await statusOf(),
+      };
+    },
+
+    /** アンケートのタイトルに {{last_name}} があっても差し込まず、文字のまま multicast で送る（ADR-0003） */
+    async surveyPlaceholder() {
+      line.reset();
+      enqueued.length = 0;
+      const a = await audience(3);
+      const title = `${prefix}{{last_name}}さん向け`;
+      const survey = await prisma.survey.create({ data: { title, questions: [], status: "published" } });
+      currentStaff = await createStaff("admin");
+      const f = new FormData();
+      f.set("idempotency_key", crypto.randomUUID());
+      f.set("tag_id", a.tag.id);
+      const started = await surveyActions.startSurveySend(survey.id, f);
+      if (!started.ok) throw new Error(started.error);
+      for (let i = 0; i < 3 && ["queued", "running"].includes((await getJob(started.jobId)).status); i++) await step(started.jobId);
+      const recipients = await prisma.jobRecipient.findMany({ where: { job_id: started.jobId }, select: { content: true } });
+      return {
+        status: (await getJob(started.jobId)).status,
+        paths: line.requests.map((r) => r.path),
+        literal: line.requests.every((r) => r.text.startsWith(`アンケート「${title}」`)),
+        filled: recipients.filter((r) => r.content !== null && !r.content.includes("{{last_name}}")).length,
+      };
+    },
+
+    /**
+     * リマインドの確保の印はジョブの ID で見分ける: 前のジョブの後始末（取り消しの後の掃除・失敗の解放・送り直し）が、
+     * 後から作った別のリマインドのジョブの reminded_at を消さない。自分の印は消す
+     */
+    async surveyRemindMarks() {
+      const { releaseSurveyRecipients, prepareSurveyResend } = await import("../src/lib/jobs/survey-job");
+      const marks = async (k: Awaited<ReturnType<typeof surveyKit>>, jobId: string) =>
+        (await k.ledger()).map((r) => (r?.reminded_at === null ? "none" : r?.reminded_job_id === jobId ? "own" : "other"));
+
+      // 1. A を送る前に取り消す → B が送る → A の後始末
+      const k = await surveyKit(3);
+      await k.sentLedger();
+      const a = await k.started("survey_remind");
+      line.quota = { status: 200, body: { type: "limited", value: 0 } };
+      await step(a.id);
+      const aPaused = await rowsBy(a.id);
+      await act(actions.cancelBroadcast, a.staff, { job_id: a.id });
+      line.quota = { status: 200, body: { type: "none" } };
+      const b = await k.started("survey_remind");
+      await step(b.id);
+      const before = (await k.ledger()).map((r) => r!.reminded_at?.getTime());
+      await runSweep();
+      const aSwept = await rowsBy(a.id);
+      // 失敗の解放と送り直しの準備を、A として直接呼んでも消えない
+      const jobA = await getJob(a.id);
+      await releaseSurveyRecipients(prisma, jobA, k.ids);
+      for (const id of k.ids) await prepareSurveyResend(prisma, jobA, id);
+      const kept = (await k.ledger()).map((r) => r!.reminded_at?.getTime());
+      const afterA = await marks(k, b.id);
+      line.requests = [];
+      const again = await k.start("survey_remind");
+      const cancelled = {
+        aPaused,
+        aSwept,
+        afterA,
+        unchanged: before.every((t, i) => t !== undefined && t === kept[i]),
+        again: again.result.ok ? "ok" : again.result.error,
+        requests: line.requests.length,
+      };
+
+      // 2. C が届いたか分からないまま失敗 → 1 時間後に D が 1 人目にだけ送る → C の送り直し
+      const m = await surveyKit(2);
+      await m.sentLedger();
+      const c = await m.started("survey_remind");
+      line.handler = () => ({ status: 500 });
+      for (let i = 0; i < 5; i++) await step(c.id);
+      line.handler = null;
+      const unknownMarks = await marks(m, c.id);
+      await prisma.surveyRecipient.updateMany({
+        where: { survey_id: m.survey.id, applicant_id: m.ids[0] },
+        data: { reminded_at: new Date(Date.now() - 61 * 60_000) },
+      });
+      const d = await m.started("survey_remind");
+      line.requests = [];
+      await step(d.id);
+      const dSent = line.requests.flatMap((r) => r.to.map((t) => t.replace(m.lineId, "")));
+      const dAt = (await m.ledger())[0]!.reminded_at!.getTime();
+      const redirects: string[] = [];
+      for (const id of m.ids) {
+        const row = await prisma.jobRecipient.findFirstOrThrow({ where: { job_id: c.id, applicant_id: id } });
+        redirects.push(await act(actions.resolveUnknownRecipient, c.staff, { job_id: c.id, recipient_id: row.id, op: "resend_unknown" }));
+      }
+      const prepared = await marks(m, d.id);
+      const dKept = (await m.ledger())[0]!.reminded_at?.getTime() === dAt;
+      await act(actions.resumeBroadcast, c.staff, { job_id: c.id });
+      line.requests = [];
+      await step(c.id);
+      const resent = {
+        unknownMarks,
+        dSent,
+        redirects,
+        prepared,
+        dKept,
+        sentByC: line.requests.flatMap((r) => r.to.map((t) => t.replace(m.lineId, ""))),
+        rows: await rowsBy(c.id),
+      };
+
+      // 3. 自分の印は消す: 止めたとき、まだ送っていない相手（skipped）の印は消え、届いたか分からない相手の印は残る
+      const n = await surveyKit(2);
+      await n.sentLedger();
+      const e = await n.started("survey_remind");
+      line.handler = () => ({ status: 500 });
+      await step(e.id);
+      line.handler = null;
+      await prisma.jobRecipient.updateMany({ where: { job_id: e.id, applicant_id: n.ids[0] }, data: { first_attempted_at: null } });
+      await act(actions.cancelBroadcast, e.staff, { job_id: e.id });
+      await stopRecipients(e.id, "cancelled");
+      const own = { marks: await marks(n, e.id), rows: await rowsBy(e.id) };
+
+      return { cancelled, resent, own };
+    },
+
+    /**
+     * 占有を失った古い呼び出しは、送信先の行を確保できないので台帳に触れない（新しい呼び出しが送っている最中の行を消さない）。
+     * ほかの送信が先に確保した相手は、送らずに対象外にする
+     */
+    async surveyClaim() {
+      const takeover = async (type: "survey_send" | "survey_remind") => {
+        const k = await surveyKit(3);
+        if (type === "survey_remind") await k.sentLedger();
+        const job = await k.started(type);
+        let release!: () => void;
+        const gate = new Promise<void>((r) => (release = r));
+        let entered!: () => void;
+        const sending = new Promise<void>((r) => (entered = r));
+        line.handler = async () => {
+          entered();
+          await gate;
+        };
+        let newer!: Promise<string>;
+        beforeNextTransaction(async () => {
+          await prisma.backgroundJob.update({ where: { id: job.id }, data: { lease_until: new Date(Date.now() - 1000) } });
+          newer = step(job.id);
+          await sending;
+        });
+        const older = await step(job.id);
+        const state = async () =>
+          (await k.ledger()).map((r) =>
+            r === null ? "missing" : type === "survey_send" ? r.status : r.reminded_job_id === job.id && r.reminded_at ? "marked" : "unmarked"
+          );
+        const during = await state();
+        release();
+        const results = [older, await newer];
+        return { results, during, after: await state(), requests: line.requests.length, maxDelivered: maxDelivered(), rows: await rowsBy(job.id) };
+      };
+      const send = await takeover("survey_send");
+      const remind = await takeover("survey_remind");
+
+      // 対象の確認の後、確保の前に、ほかの送信が 1 人目の台帳を作った
+      const k = await surveyKit(3);
+      const job = await k.started("survey_send");
+      beforeNextTransaction(async () => {
+        await prisma.surveyRecipient.create({ data: { survey_id: k.survey.id, applicant_id: k.ids[0], status: "sending" } });
+      });
+      line.handler = () => ({ status: 500 });
+      await step(job.id);
+      const sizes1 = (await prisma.jobRecipient.findMany({ where: { job_id: job.id, status: "sending" } })).map((r) => r.batch_size);
+      line.handler = null;
+      await step(job.id);
+      const taken = {
+        sizes1,
+        sizes: line.requests.map((r) => r.to.length),
+        rows: await rowsBy(job.id),
+        status: (await getJob(job.id)).status,
+        skipped: (await getJob(job.id)).skipped,
+        others: (await k.ledger()).map((r) => `${r!.status}:${r!.job_id === job.id ? "own" : "other"}`),
+      };
+      return { send, remind, taken };
+    },
+
+    /** 終わったジョブの送り直しは、同じアンケート・同じ種類の別のジョブが動いていれば断る */
+    async surveyOtherRunning() {
+      const pause = async (id: string) => {
+        line.quota = { status: 200, body: { type: "limited", value: 0 } };
+        await step(id);
+        line.quota = { status: 200, body: { type: "none" } };
+      };
+      const state = async (id: string) => {
+        const job = await getJob(id);
+        return { status: job.status, rows: await rowsBy(id) };
+      };
+      const badRequest = (bad: string) => (req: Omit<Sent, "status">) => (req.to.includes(bad) ? { status: 400, body: {} } : undefined);
+
+      // 失敗した相手へのやり直し（送信）
+      const k = await surveyKit(3);
+      const first = await k.started("survey_send");
+      line.handler = badRequest(`${k.lineId}1`);
+      await step(first.id);
+      line.handler = null;
+      const second = await k.started("survey_send");
+      await pause(second.id);
+      const retryRefused = await act(actions.retryFailedRecipients, first.staff, { job_id: first.id });
+      const retryUnchanged = await state(first.id);
+      await act(actions.cancelBroadcast, second.staff, { job_id: second.id });
+      const retryAfter = await act(actions.retryFailedRecipients, first.staff, { job_id: first.id });
+      await step(first.id);
+      const retry = { refused: retryRefused, unchanged: retryUnchanged, after: retryAfter, done: await state(first.id) };
+
+      // 要確認の送り直し（送信）。「届いていた」は送らないので、動いていても扱える
+      const m = await surveyKit(2);
+      const lost = await m.started("survey_send");
+      line.handler = () => ({ status: 500 });
+      for (let i = 0; i < 5; i++) await step(lost.id);
+      line.handler = null;
+      // 新しい相手が 1 人増えたので、次の送信のジョブを作れる
+      const added = await prisma.applicant.create({
+        data: { last_name: "架空", first_name: "追加", email: `${m.mail}added@example.com`, line_user_id: `${m.lineId}added` },
+      });
+      await prisma.applicantTag.create({ data: { applicant_id: added.id, tag_id: m.tag.id } });
+      const other = await m.started("survey_send");
+      await pause(other.id);
+      const [x, y] = await prisma.jobRecipient.findMany({ where: { job_id: lost.id }, orderBy: { id: "asc" } });
+      const resendRefused = await act(actions.resolveUnknownRecipient, lost.staff, { job_id: lost.id, recipient_id: x.id, op: "resend_unknown" });
+      const resendUnchanged = await state(lost.id);
+      const delivered = await act(actions.resolveUnknownRecipient, lost.staff, { job_id: lost.id, recipient_id: y.id, op: "mark_delivered" });
+      await act(actions.cancelBroadcast, other.staff, { job_id: other.id });
+      const resendAfter = await act(actions.resolveUnknownRecipient, lost.staff, { job_id: lost.id, recipient_id: x.id, op: "resend_unknown" });
+      const resend = { refused: resendRefused, unchanged: resendUnchanged, delivered, after: resendAfter, done: await state(lost.id) };
+
+      // リマインド: 送信が動いていても断らない（種類が違う）。別のリマインドが動いていれば断る
+      const r = await surveyKit(2);
+      await r.sentLedger();
+      const remind = await r.started("survey_remind");
+      line.handler = badRequest(`${r.lineId}1`);
+      await step(remind.id);
+      line.handler = null;
+      const extra = await prisma.applicant.create({
+        data: { last_name: "架空", first_name: "追加", email: `${r.mail}added@example.com`, line_user_id: `${r.lineId}added` },
+      });
+      await prisma.applicantTag.create({ data: { applicant_id: extra.id, tag_id: r.tag.id } });
+      const sending = await r.started("survey_send");
+      await pause(sending.id);
+      const withSend = await act(actions.retryFailedRecipients, remind.staff, { job_id: remind.id });
+      line.handler = badRequest(`${r.lineId}1`);
+      await step(remind.id);
+      line.handler = null;
+      const remind2 = await r.started("survey_remind");
+      await pause(remind2.id);
+      const withRemind = await act(actions.retryFailedRecipients, remind.staff, { job_id: remind.id });
+      return { retry, resend, remind: { withSend, withRemind, state: await state(remind.id) } };
+    },
+
+    /** 削除・下書きに戻す操作は、ジョブの作成と同じロックを待ってから確かめる */
+    async surveyLocked() {
+      const { lockActiveSurveyJob } = await import("../src/lib/jobs/survey-job");
+      const admin = await createStaff("admin");
+      const run = async (action: (id: string) => Promise<unknown>) => {
+        const survey = await prisma.survey.create({ data: { title: `${prefix}survey-l${seq++}`, questions: [], status: "published" } });
+        currentStaff = admin;
+        let pending!: Promise<unknown>;
+        let settledWhileLocked = false;
+        await prisma.$transaction(async (tx) => {
+          await lockActiveSurveyJob(tx, "survey_send", survey.id);
+          pending = action(survey.id).then((v) => ((settledWhileLocked = true), v));
+          await new Promise((r) => setTimeout(r, 700));
+          if (settledWhileLocked) return;
+          // ロックを持ったままジョブを作る（作成の処理と同じ順）
+          await tx.backgroundJob.create({
+            data: {
+              type: "survey_send",
+              created_by: admin.id,
+              idempotency_key: crypto.randomUUID(),
+              params: { surveyId: survey.id, text: "架空", tagId: null },
+              scope: { positionType: null },
+              target_id: survey.id,
+            },
+          });
+        });
+        const waited = !settledWhileLocked;
+        const result = (await pending) ?? null;
+        const after = await prisma.survey.findUnique({ where: { id: survey.id }, select: { status: true } });
+        return { waited, result, status: after?.status ?? "deleted" };
+      };
+      return { remove: await run(surveyActions.deleteSurvey), unpublish: await run(surveyActions.unpublishSurvey) };
+    },
+
+    /** 件数の多いアンケートの計測（手で実行する） */
+    async surveyPerf() {
+      const n = input.recipients ?? 40_000;
+      const time = async <T>(f: () => Promise<T>) => {
+        const at = performance.now();
+        const value = await f();
+        return { ms: Math.round(performance.now() - at), value };
+      };
+      line.reset();
+      const k = await surveyKit(0);
+      const big = await audience(n);
+      await prisma.$executeRawUnsafe(`ANALYZE`);
+      const create = async (type: "survey_send" | "survey_remind") => {
+        currentStaff = await createStaff("admin");
+        const f = new FormData();
+        f.set("idempotency_key", crypto.randomUUID());
+        if (type === "survey_send") f.set("tag_id", big.tag.id);
+        const action = type === "survey_send" ? surveyActions.startSurveySend : surveyActions.startSurveyRemind;
+        const t = await time(() => action(k.survey.id, f));
+        if (!t.value.ok) throw new Error(t.value.error);
+        return { ms: t.ms, id: t.value.jobId };
+      };
+      const runToEnd = async (id: string) => {
+        const steps: number[] = [];
+        while ((await getJob(id)).status !== "completed") steps.push((await time(() => step(id))).ms);
+        return steps;
+      };
+      const screens = async () => {
+        const visible = { survey_id: k.survey.id, status: "sent" as const };
+        return {
+          sentCountMs: (await time(() => prisma.surveyRecipient.count({ where: visible }))).ms,
+          unrespondedMs: (
+            await time(() => prisma.surveyRecipient.count({ where: { ...visible, applicant: { survey_responses: { none: { survey_id: k.survey.id } } } } }))
+          ).ms,
+          activeJobMs: (
+            await time(() => prisma.backgroundJob.findFirst({ where: { target_id: k.survey.id, status: { in: ["queued", "running", "paused"] } } }))
+          ).ms,
+        };
+      };
+      const send = await create("survey_send");
+      const sendSteps = await runToEnd(send.id);
+      await prisma.surveyRecipient.updateMany({ where: { survey_id: k.survey.id }, data: { sent_at: new Date(Date.now() - 7_200_000) } });
+      await prisma.$executeRawUnsafe(`ANALYZE`);
+      const screen = await screens();
+      const remind = await create("survey_remind");
+      const remindSteps = await runToEnd(remind.id);
+      // 取り消し・失敗の後の台帳の後始末（全員が失敗だったとして）
+      await prisma.jobRecipient.updateMany({ where: { job_id: remind.id }, data: { status: "failed" } });
+      await prisma.$executeRawUnsafe(`ANALYZE`);
+      const stop = await time(() => stopRecipients(remind.id, "stopped"));
+      return { n, createSendMs: send.ms, sendSteps, screen, createRemindMs: remind.ms, remindSteps, stopMs: stop.ms };
+    },
+
     async cleanup() {
       const staff = { email: { startsWith: prefix } };
+      await prisma.survey.deleteMany({ where: { title: { startsWith: prefix } } });
       await prisma.lineMessage.deleteMany({ where: { applicant: { email: { startsWith: prefix } } } });
       await prisma.lineBroadcast.deleteMany({ where: { sender: staff } });
       await prisma.backgroundJob.deleteMany({ where: { creator: staff } });

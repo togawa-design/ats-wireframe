@@ -51,3 +51,33 @@ test("LINE連携済みの応募者への一斉送信を受け付け、進み具�
   await expect(page.getByRole("heading", { name: "送信・書き出しの状況" })).toBeVisible();
   await expect(page.getByRole("link", { name: "LINE の一斉送信" }).first()).toBeVisible();
 });
+
+test("送る相手がいなくて断られた後も選んだタグが表示に残り、次の送信もそのタグ宛てになる", async ({ page }) => {
+  const tagName = `E2E対象なしタグ-${Date.now()}`;
+  await page.goto("/masters/tags");
+  await page.getByLabel("タグ名").fill(tagName);
+  await page.getByRole("button", { name: "追加" }).click();
+  await expect(page.getByRole("row").filter({ hasText: tagName })).toBeVisible();
+
+  await page.goto("/line-send");
+  const select = page.getByLabel("送信対象(タグで絞り込み)");
+  await select.selectOption({ label: tagName });
+  const tagId = await select.inputValue();
+  await page.getByLabel("メッセージ本文").fill(`架空の本文 ${Date.now()}`);
+  // このタグの応募者はいないので、ジョブは作られず断られる
+  for (let i = 0; i < 2; i++) {
+    const dialog = page.waitForEvent("dialog");
+    const request = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/line-send"));
+    const response = page.waitForResponse((r) => r.request().method() === "POST" && r.url().endsWith("/line-send"));
+    const click = page.getByRole("button", { name: "送信" }).click();
+    const shown = await dialog;
+    expect(shown.message()).toContain(`送信対象「${tagName}」`);
+    await shown.accept();
+    await click;
+    expect((await request).postData()).toContain(tagId);
+    await (await response).finished();
+    await expect(page.getByRole("button", { name: "送信" })).toBeEnabled();
+    await expect(page.getByText("送れる相手がいません")).toBeVisible();
+    await expect(select).toHaveValue(tagId);
+  }
+});

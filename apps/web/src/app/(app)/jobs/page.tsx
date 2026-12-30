@@ -12,10 +12,11 @@ import { canExport } from "@/lib/permissions";
 import { EXPORT_FILE_TTL_MS } from "@/lib/jobs/config";
 import { isExportExpired, isJobActive, JOB_STATUS_BADGE, jobStatusLabel, jobTypeLabel } from "@/lib/jobs/labels";
 import type { BackgroundJob } from "@/generated/prisma/client";
+import { isLineJobType } from "@/lib/jobs/line-job-types";
 
 /** 一覧の状態の言葉。完了でもファイルが無いもの（期限切れ・削除）は分けて出す */
 function statusLabel(job: BackgroundJob): { label: string; variant: "default" | "secondary" | "outline" | "destructive" } {
-  const isExport = job.type !== "line_broadcast";
+  const isExport = !isLineJobType(job.type);
   if (isExport && job.status === "completed" && isExportExpired(job.expires_at)) return { label: "期限切れ", variant: "outline" };
   if (isExport && job.status === "completed" && !job.file_path) return { label: "ファイル削除済み", variant: "outline" };
   return { label: jobStatusLabel(job.type, job.status), variant: JOB_STATUS_BADGE[job.status] };
@@ -23,7 +24,7 @@ function statusLabel(job: BackgroundJob): { label: string; variant: "default" | 
 
 const dateFormat = new Intl.DateTimeFormat("ja-JP", { dateStyle: "short", timeStyle: "short", timeZone: "Asia/Tokyo" });
 
-/** 自分が頼んだ一斉送信と書き出し（裏で動かすもの）の一覧。50 件ずつ（ADR-0003 の進み具合の画面） */
+/** 自分が頼んだ LINE の送信（一斉送信・アンケート）と書き出し（裏で動かすもの）の一覧。50 件ずつ（ADR-0003 の進み具合の画面） */
 export default async function JobsPage({ searchParams }: PageProps<"/jobs">) {
   const staff = await requireStaff();
   const params = await searchParams;
@@ -46,7 +47,7 @@ export default async function JobsPage({ searchParams }: PageProps<"/jobs">) {
       <div>
         <h1 className="text-lg font-bold text-foreground">送信・書き出しの状況</h1>
         <p className="text-sm text-muted-foreground">
-          LINE の一斉送信と、{exportJobThreshold().toLocaleString()} 件を超える CSV の書き出しは、画面を閉じても裏で続きます。
+          LINE の一斉送信・アンケートの送信とリマインドと、{exportJobThreshold().toLocaleString()} 件を超える CSV の書き出しは、画面を閉じても裏で続きます。
           CSV はできたらここからダウンロードできます（作ったファイルは {EXPORT_FILE_TTL_MS / 3_600_000} 時間で消えます）。
           ここにはあなたが頼んだ分だけが出ます。
           {active && " 動いているものがある間は、この画面を自動で更新します。"}
@@ -63,7 +64,7 @@ export default async function JobsPage({ searchParams }: PageProps<"/jobs">) {
                 <TableHead>頼んだ日時</TableHead>
                 <TableHead>内容</TableHead>
                 <TableHead>状態</TableHead>
-                <TableHead className="text-right">件数（一斉送信は受付数）</TableHead>
+                <TableHead className="text-right">件数（LINE の送信は受付数 / 全体）</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -94,7 +95,7 @@ export default async function JobsPage({ searchParams }: PageProps<"/jobs">) {
                     <Badge variant={statusLabel(job).variant}>{statusLabel(job).label}</Badge>
                   </TableCell>
                   <TableCell className="text-right text-sm tabular-nums">
-                    {job.type === "line_broadcast"
+                    {isLineJobType(job.type)
                       ? job.total === 0 && isJobActive(job.status)
                         ? "数えています"
                         : `${job.succeeded.toLocaleString()} / ${job.total.toLocaleString()}`

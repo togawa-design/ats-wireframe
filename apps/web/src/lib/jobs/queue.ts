@@ -2,6 +2,7 @@ import "server-only";
 import { GoogleAuth } from "google-auth-library";
 import type { BackgroundJobType } from "@/generated/prisma/client";
 import { jobsEnv, MAX_ATTEMPTS, queueMode } from "./config";
+import { isLineJobType } from "./line-job-types";
 
 /** タスクが運ぶ値。ID と通し番号だけ（個人情報を入れない。ADR-0003） */
 export type JobTask = { jobId: string; seq: number; attempt: number; nonce?: number };
@@ -15,7 +16,7 @@ export async function enqueueJobStep(task: JobTask, jobType?: BackgroundJobType)
     runDirect(task);
     return;
   }
-  await createCloudTask(task, jobType === "line_broadcast" ? "JOBS_LINE_QUEUE" : "JOBS_EXPORT_QUEUE");
+  await createCloudTask(task, jobType && isLineJobType(jobType) ? "JOBS_LINE_QUEUE" : "JOBS_EXPORT_QUEUE");
 }
 
 /**

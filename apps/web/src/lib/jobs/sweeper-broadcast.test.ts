@@ -60,7 +60,7 @@ describe("掃除役の一斉送信の後片付け", () => {
     await expect(runSweep(now)).resolves.toMatchObject({ recipientsDeleted: 5007 });
 
     expect(db.backgroundJob.findMany.mock.calls[4][0]!.where).toEqual({
-      type: "line_broadcast",
+      type: { in: ["line_broadcast", "survey_send", "survey_remind"] },
       status: { in: ["completed", "failed", "cancelled"] },
       finished_at: { lt: ago(RECIPIENT_RETENTION_MS) },
       recipients: { some: {} },
