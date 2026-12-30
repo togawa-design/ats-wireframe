@@ -207,7 +207,7 @@ multicast が 400 を返したときは、そのまとまりは誰にも送ら�
 - 状態の更新、件数の加算、`LineMessage` の追加と `SurveyRecipient` の状態の更新は、同じトランザクションで行う（`SurveyRecipient` の行は `sending` に移すときに書く）
 - 開封数は、掃除役が最近の配信の分を数え直して `opened_count` に入れる。画面は列を読むだけにする
 - `JobRecipient` は本文と LINE の ID を持つので、ジョブが終わってから（完了・失敗・取り消しのどれでも）30 日で消す。件数はジョブの行に残る。一時停止のまま 30 日たったジョブは取り消しにして、同じく消す（古い本文を後から再開して送らないように）
-- 移し方: 新しい表は空で作る。`LineBroadcast` の型の変更は値がそのまま移る。一意索引の前に `(broadcast_id, applicant_id)` の重複がないことを数える。昔の配信は `job_id` が NULL のまま、`opened_count` は掃除役が埋める
+- 移し方: 新しい表は空で作る。`LineBroadcast` の型の変更は値がそのまま移る。一意索引の前に `(broadcast_id, applicant_id)` の重複がないことを数える（本番に適用する前に、次の SELECT が 0 行であることを確かめる。残っていればマイグレーションは止まる: `SELECT broadcast_id, applicant_id, count(*) FROM "LineMessage" WHERE broadcast_id IS NOT NULL GROUP BY 1, 2 HAVING count(*) > 1;`）。昔の配信は `job_id` が NULL のまま、`opened_count` は掃除役が埋める
 - `recordAuditLog` と `logSecurityEvent` に渡す値（`SecurityEvent` の種類）は足すが、監査ログの `AuditAction` は増やさない
 
 ### 実装の分け方

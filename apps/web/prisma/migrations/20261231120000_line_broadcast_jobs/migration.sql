@@ -1,3 +1,6 @@
+-- 本番に適用する前に、次の SELECT が 0 行であることを確かめる（重複があると下の DO ブロックで止まる。ADR-0003「データの形と移し方」）
+-- SELECT broadcast_id, applicant_id, count(*) FROM "LineMessage" WHERE broadcast_id IS NOT NULL GROUP BY 1, 2 HAVING count(*) > 1;
+
 -- CreateEnum
 CREATE TYPE "job_recipient_status" AS ENUM ('pending', 'sending', 'sent', 'failed', 'unknown', 'skipped');
 
