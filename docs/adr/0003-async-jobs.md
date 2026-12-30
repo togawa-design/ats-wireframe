@@ -173,13 +173,16 @@ multicast が 400 を返したときは、そのまとまりは誰にも送ら�
 - 一斉送信は、同じ本文・同じ対象のジョブが動いている間は、新しく作る前に確認を出す
 - 回数の制限（`security.html` の一斉送信・エクスポート）は、ジョブを作るとき・同期で書き出すときの両方で、サーバーで確かめる。判定と記録は直列にし（同時の要求ですり抜けないように）、再開・やり直しも回数に含める
 - 実装での補足（2026-12-31、2 つ目の PR）: 書き出しは 1 回の呼び出しで最後まで作るので、途中の件数（`受付 n／全 m 件`）は出さず、「順番待ち」「作成中」「完了（件数）」「失敗（理由）」だけを出す。ダウンロードも書き出しの回数に数える
+- 実装での補足（2026-12-31、3 つ目の PR）: 一斉送信のジョブは、作成した本人と、見てよい応募者が限られていない管理者・採用担当が見て操作できる（送信履歴と同じ範囲）。操作は、操作する人の範囲がジョブの `scope` を含むときだけ受け付ける。同じ本文・同じ対象の確認は、同じ担当者の終わっていない（順番待ち・送信中・一時停止の）ジョブと比べる。本文は 2,000 字まで（`screen-spec.html`）。要確認の相手は 1 人ずつ「届いていた」か「送り直す」を選び、送り直しはジョブを一時停止（送り直しの準備ができた）にして、再開を押したときに送る
 
 ### ログと監査ログ
 
 | 記録 | 中身 |
 |---|---|
 | 監査ログ（`recordAuditLog`・`auditLogData`） | ジョブの作成（一斉送信・アンケート・**リマインド**は `line_send`、書き出しは `export`）、再開・やり直し・取り消し、ダウンロード。IP は利用者の操作のときのもの。結果の件数はジョブの行に残す |
-| 構造化ログ（`logSecurityEvent` を広げる） | `job.finished`・`job.paused`・`job.failed`・`job.stalled`・`job.enqueue_failed`・`job.sweeper_ran` |
+| 構造化ログ（`logSecurityEvent` を広げる） | `job.finished`・`job.paused`・`job.failed`・`job.stalled`・`job.enqueue_failed`・`job.sweeper_ran`。3 つ目の PR で `job.cancelled`（取り消し・30 日を超えた一時停止）と `job.operated`（一時停止・要確認の扱い）を足した |
+
+送らない操作（一時停止・取り消し・要確認の扱い）の監査ログは `line_send` のまま、対象の種類を `BackgroundJob` にして、一斉送信の回数の制限に数えません。構造化ログは `line.sent` ではなく `job.operated`・`job.cancelled` に出します（`line.sent` の件数を監視で見るため、送らない操作を混ぜない）。
 
 相手 1 人ごとのログは出しません。氏名・LINE の ID・本文・ファイルの中身はログに出しません。ワーカーの例外は、DB や LINE の例外をそのまま出さず、短い分類だけを出します（例外の文に本文や ID が入りうるため）。
 
@@ -196,7 +199,7 @@ multicast が 400 を返したときは、そのまとまりは誰にも送ら�
 | 表 | 変更 |
 |---|---|
 | `BackgroundJob`（新） | `id`、`type`、`status`、`created_by`、`idempotency_key`、`target_id`、`params`（本文・タグ・期間など）、`scope`（作成時の見てよい範囲）、`total`・`succeeded`・`failed`・`unknown`・`skipped`、`prepare_cursor`、`next_seq`、`lease_token`・`lease_until`、`pause_reason`、`file_path`、`expires_at`、各時刻。索引は `(created_by, created_at desc)`、`(status, updated_at)` と、上の一意の 2 つ |
-| `JobRecipient`（新） | `id`、`job_id`、`applicant_id`（応募者の削除で一緒に消す）、`status`、`batch_no`、`retry_key`、`sent_to`、`content`（push のときだけ）、`batch_size`（送ったときのまとまりの人数）、`first_attempted_at`、`error_code`、`updated_at`。`(job_id, applicant_id)` が一意。索引は `(job_id, status, id)`、`(applicant_id)` |
+| `JobRecipient`（新） | `id`、`job_id`、`applicant_id`（応募者の削除で一緒に消す）、`status`、`retry_key`、`sent_to`、`content`（push のときだけ）、`batch_size`（送ったときのまとまりの人数）、`first_attempted_at`、`error_code`、`updated_at`。`(job_id, applicant_id)` が一意。索引は `(job_id, status, id)`、`(applicant_id)` |
 | `LineBroadcast` | `recipient_count`・`sent_count` を `SmallInt` から `Int` に。`job_id`（一意、NULL 可）、`opened_count`・`opened_counted_at` を足す |
 | `SurveyRecipient` | `status`（`sending`・`sent`・`unknown`）と `job_id`（NULL 可）を足す。既存の行は `sent` で埋める |
 | `LineMessage` | `(broadcast_id, applicant_id)` を一意にする（`broadcast_id` が NULL の行は対象外。索引も兼ねる） |
@@ -204,7 +207,7 @@ multicast が 400 を返したときは、そのまとまりは誰にも送ら�
 - 状態の更新、件数の加算、`LineMessage` の追加と `SurveyRecipient` の状態の更新は、同じトランザクションで行う（`SurveyRecipient` の行は `sending` に移すときに書く）
 - 開封数は、掃除役が最近の配信の分を数え直して `opened_count` に入れる。画面は列を読むだけにする
 - `JobRecipient` は本文と LINE の ID を持つので、ジョブが終わってから（完了・失敗・取り消しのどれでも）30 日で消す。件数はジョブの行に残る。一時停止のまま 30 日たったジョブは取り消しにして、同じく消す（古い本文を後から再開して送らないように）
-- 移し方: 新しい表は空で作る。`LineBroadcast` の型の変更は値がそのまま移る。一意索引の前に `(broadcast_id, applicant_id)` の重複がないことを数える。昔の配信は `job_id` が NULL のまま、`opened_count` は掃除役が埋める
+- 移し方: 新しい表は空で作る。`LineBroadcast` の型の変更は値がそのまま移る。一意索引の前に `(broadcast_id, applicant_id)` の重複がないことを数える（本番に適用する前に、次の SELECT が 0 行であることを確かめる。残っていればマイグレーションは止まる: `SELECT broadcast_id, applicant_id, count(*) FROM "LineMessage" WHERE broadcast_id IS NOT NULL GROUP BY 1, 2 HAVING count(*) > 1;`）。昔の配信は `job_id` が NULL のまま、`opened_count` は掃除役が埋める
 - `recordAuditLog` と `logSecurityEvent` に渡す値（`SecurityEvent` の種類）は足すが、監査ログの `AuditAction` は増やさない
 
 ### 実装の分け方

@@ -49,3 +49,76 @@ export function isJobActive(status: BackgroundJobStatus): boolean {
 export function isExportExpired(expiresAt: Date | null): boolean {
   return expiresAt !== null && expiresAt.getTime() <= Date.now();
 }
+
+/** ジョブの種類の言葉（一覧の「内容」） */
+export function jobTypeLabel(type: string, exportLabel: string | undefined): string {
+  if (type === "line_broadcast") return "LINE の一斉送信";
+  return exportLabel ?? type;
+}
+
+/** 状態の言葉。一斉送信の「作成中」は「送信中」と出す */
+export function jobStatusLabel(type: string, status: BackgroundJobStatus): string {
+  if (type === "line_broadcast" && status === "running") return "送信中";
+  return JOB_STATUS_LABELS[status];
+}
+
+/** 一斉送信が止まった理由（pause_reason）。次にすることが分かるように書く */
+export const BROADCAST_REASON_LABELS: Record<string, string> = {
+  quota_exceeded:
+    "今月の LINE の送信数の残りが、送る人数より少ないため、1 通も送らずに止めました。LINE の管理画面で上限を確かめてから再開してください。",
+  // 送っている途中で LINE が当月の上限を返したとき（受付済みの人がいる）
+  quota_exceeded_midway:
+    "送っている途中で、今月の LINE の送信数の上限に達したため止めました。受付済みの人の分は LINE が受け付けています。上限を確かめてから再開すると、続きの人だけに送ります。",
+  line_auth_error: "LINE の接続の設定が正しくないため、送信を止めました。管理者に連絡してください。",
+  line_not_configured: "LINE の接続の設定がないため、送信を止めました。管理者に連絡してください。",
+  paused_by_user: "一時停止しています。再開すると、続きから送ります。",
+  resend_ready: "要確認の相手を送り直す準備ができました。再開すると送ります。",
+  creator_not_allowed: "作成した人の LINE の送信の権限が外れたため、送信を止めました。",
+  scope_changed:
+    "作成した人の見てよい範囲が変わったため、送信を止めました。まだ送っていなかった人には送っていません。新しく送信すると、受付済みの人にも二重に届くので、送信対象を見直してください。",
+  cancelled_by_user: "取り消しました。まだ送っていなかった相手には送りません。",
+  paused_too_long: "一時停止のまま 30 日を超えたため、取り消しました。",
+};
+/** 上にない理由（何度も失敗した・進まなくなった）のときの言葉 */
+export const BROADCAST_FAILURE_FALLBACK =
+  "送信が進まなくなったため止めました。まだ送っていなかった人（送らなかった）には送っていません。新しく送信すると、受付済みの人にも二重に届くので、送信対象を見直してください。要確認の人は、下の一覧で確かめてください。";
+
+/** 送信先の状態の言葉 */
+export const RECIPIENT_STATUS_LABELS: Record<string, string> = {
+  pending: "未送信",
+  sending: "送信中",
+  sent: "受付済み",
+  failed: "失敗",
+  unknown: "要確認",
+  skipped: "送らなかった",
+};
+
+/** 送信先の理由（error_code）の言葉 */
+export const RECIPIENT_ERROR_LABELS: Record<string, string> = {
+  rejected: "LINE が受け付けませんでした（ブロック・退会など）",
+  not_eligible: "送る前に対象から外れました",
+  expired: "結果が分からないまま時間が過ぎました",
+  batch_changed: "まとめて送った相手の一部が削除されたため、届いたか確かめられません",
+  stopped: "送信を止めたときに、結果が分かっていませんでした",
+  cancelled: "取り消しました",
+  marked_delivered: "届いていたと確かめました",
+};
+
+/** ジョブの操作を断った理由（操作の後に ?op_error= で返す） */
+export type BroadcastOpError = "rate_limited" | "not_allowed_now" | "scope_mismatch";
+export const BROADCAST_OP_ERROR_LABELS: Record<BroadcastOpError, string> = {
+  rate_limited: "短い間に続けて送信しています。1 分ほど待ってから、もう一度押してください。",
+  not_allowed_now: "状態が変わったため、この操作はできませんでした。画面の今の状態を確かめてください。",
+  scope_mismatch: "あなたの見てよい範囲が、この一斉送信を作ったときの範囲と違うため、操作できません。",
+};
+
+/** ジョブの操作（?op_done= で済んだことを知らせる） */
+export type BroadcastOp = "pause" | "resume" | "cancel" | "retry_failed" | "mark_delivered" | "resend_unknown";
+export const BROADCAST_OP_DONE_LABELS: Record<BroadcastOp, string> = {
+  pause: "一時停止しました。送っている途中のまとまりは送り終えます。",
+  resume: "再開しました。続きから送ります。",
+  cancel: "取り消しました。",
+  retry_failed: "失敗した相手に、もう一度送ります。",
+  mark_delivered: "届いていたとして記録しました。",
+  resend_unknown: "送り直す相手に入れました。まだ送っていません。「再開する」を押すと送ります。",
+};

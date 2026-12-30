@@ -11,6 +11,9 @@ export type BroadcastHistoryItem = {
   recipientCount: number;
   sentCount: number;
   openedCount: number;
+  /** 裏で送ったジョブ（ADR-0003）。昔の同期の送信は null */
+  jobId: string | null;
+  jobStatus: string | null;
 };
 
 type Staff = Parameters<typeof restrictedPositionType>[0] & { id: string };
@@ -31,6 +34,7 @@ export async function getBroadcastHistory(staff: Staff): Promise<BroadcastHistor
     include: {
       tag: true,
       sender: { select: { name: true } },
+      job: { select: { id: true, status: true } },
     },
   });
   const ids = broadcasts.map((b) => b.id);
@@ -55,5 +59,7 @@ export async function getBroadcastHistory(staff: Staff): Promise<BroadcastHistor
     recipientCount: broadcast.recipient_count,
     sentCount: broadcast.sent_count,
     openedCount: openedOf.get(broadcast.id) ?? 0,
+    jobId: broadcast.job?.id ?? null,
+    jobStatus: broadcast.job?.status ?? null,
   }));
 }

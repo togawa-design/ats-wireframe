@@ -65,10 +65,17 @@ export async function withRateLimit<T>(
   rule: RateRule,
   run: (tx: Prisma.TransactionClient) => Promise<T>,
   /** 監査ログの内容。null を返すと何も書かない（回数も使わない。送る相手が 0 件のときなど） */
-  audit: (value: T) => AuditParams | null
+  audit: (value: T) => AuditParams | null,
+  /**
+   * ロックを取った後、回数を数える前に確かめること。値を返したら、数えず・run も監査ログも行わずにそれを返す
+   * （一斉送信の重複の確認。同時の要求ですり抜けず、回数の上限より先に知らせる）
+   */
+  precheck?: (tx: Prisma.TransactionClient) => Promise<T | null>
 ): Promise<{ ok: true; value: T } | { ok: false }> {
   const result = await prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`rate:${rule.name}:${staff.id}`}))`;
+    const early = precheck ? await precheck(tx) : null;
+    if (early !== null) return { ok: true as const, value: early, params: null };
     const used = await tx.auditLog.count({
       where: {
         staff_id: staff.id,

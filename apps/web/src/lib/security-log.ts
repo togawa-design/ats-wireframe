@@ -43,6 +43,9 @@ export type SecurityEvent =
   // 裏で動かす処理（ADR-0003）
   | "job.finished"
   | "job.failed"
+  | "job.paused"
+  | "job.cancelled"
+  | "job.operated"
   | "job.stalled"
   | "job.enqueue_failed"
   | "job.sweeper_ran";

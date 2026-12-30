@@ -240,8 +240,12 @@ describe("runJobStep の作成中の応募者の削除", () => {
 describe("runJobStep の失敗の回数", () => {
   it("例外は回数を 1 増やして占有を外し、retry。例外の文はログに出さない", async () => {
     vi.mocked(writeExportCsv).mockRejectedValue(new Error("secret@example.com"));
+    // 回数は占有を条件に DB から読み直す
+    db.backgroundJob.findFirst.mockResolvedValue({ attempts: 0 } as never);
 
     await expect(runJobStep(JOB_ID, 0)).resolves.toBe("retry");
+
+    expect(db.backgroundJob.findFirst).toHaveBeenCalledWith({ where: { id: JOB_ID, lease_token: token() }, select: { attempts: true } });
 
     expect(updates().at(-1)).toEqual({
       where: { id: JOB_ID, lease_token: token() },
@@ -251,14 +255,14 @@ describe("runJobStep の失敗の回数", () => {
   });
 
   it(`${MAX_ATTEMPTS - 1} 回目の失敗はまだ retry`, async () => {
-    db.backgroundJob.findUnique.mockResolvedValue(job({ attempts: MAX_ATTEMPTS - 2 }) as never);
+    db.backgroundJob.findFirst.mockResolvedValue({ attempts: MAX_ATTEMPTS - 2 } as never);
     vi.mocked(writeExportCsv).mockRejectedValue(new Error("x"));
 
     await expect(runJobStep(JOB_ID, 0)).resolves.toBe("retry");
   });
 
   it(`${MAX_ATTEMPTS} 回目の失敗で failed（too_many_attempts）`, async () => {
-    db.backgroundJob.findUnique.mockResolvedValue(job({ attempts: MAX_ATTEMPTS - 1 }) as never);
+    db.backgroundJob.findFirst.mockResolvedValue({ attempts: MAX_ATTEMPTS - 1 } as never);
     vi.mocked(writeExportCsv).mockRejectedValue(new Error("secret@example.com"));
 
     await expect(runJobStep(JOB_ID, 0)).resolves.toBe("skipped");

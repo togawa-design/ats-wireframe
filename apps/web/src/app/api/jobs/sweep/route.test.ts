@@ -23,11 +23,11 @@ describe("POST /api/jobs/sweep", () => {
 
   it("認証できたら掃除して、件数を 200 で返す", async () => {
     vi.mocked(verifyJobsCaller).mockResolvedValue({ ok: true });
-    vi.mocked(runSweep).mockResolvedValue({ resumed: 1, failed: 2, filesDeleted: 3 });
+    vi.mocked(runSweep).mockResolvedValue({ resumed: 1, failed: 2, filesDeleted: 3, cancelled: 0, recipientsDeleted: 0 });
 
     const res = await post();
 
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ resumed: 1, failed: 2, filesDeleted: 3 });
+    expect(await res.json()).toEqual({ resumed: 1, failed: 2, filesDeleted: 3, cancelled: 0, recipientsDeleted: 0 });
   });
 });

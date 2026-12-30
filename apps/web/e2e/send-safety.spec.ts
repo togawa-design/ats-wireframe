@@ -125,9 +125,12 @@ test("送信履歴の開封数は以前の数え方と一致し、限られた�
       opened: Record<string, number>;
       visible: Record<string, string[]>;
       foreign: Record<string, number>;
+      duplicateRejected: boolean;
     }>(id, "history");
+    expect(out.duplicateRejected).toBe(true);
     expect(out.current).toEqual(out.old);
-    expect(out.opened).toEqual({ b0: 4, b1: 2, b2: 2, b3: 0, b4: 1 });
+    // b2 は以前、同じ人への 2 通を 2 と数えていた。1 回の一斉送信で同じ人に 2 通は作れなくなったので 1
+    expect(out.opened).toEqual({ b0: 4, b1: 2, b2: 1, b3: 0, b4: 1 });
     expect(out.visible).toEqual({
       admin: ["b4", "b3", "b2", "b1", "b0"],
       sender: ["b4", "b3", "b2", "b1", "b0"],
@@ -205,7 +208,11 @@ test("別のサイトからの書き出しは 403 で、回数を使わない", 
 
 test("一斉送信を続けて 2 回すると、2 回目は断られて画面に出る", async ({ browser }, testInfo) => {
   const { context } = await loginAs(browser, testInfo.project.use.baseURL!, "line");
+  // 送れる相手を 1 人用意する（相手がいなければ一斉送信は作られない）
+  runDb(run, "ui-line-target");
   const page = await context.newPage();
+  // 送信は確かめてから行う（確認のダイアログは受け入れる）
+  page.on("dialog", (dialog) => dialog.accept());
   await page.goto("/line-send");
   await page.waitForLoadState("networkidle");
   const send = async (text: string) => {
@@ -214,14 +221,24 @@ test("一斉送信を続けて 2 回すると、2 回目は断られて画面に
   };
 
   await send(`${prefix}1回目`);
-  await expect(page.getByText(/件中、\d+件送信しました/)).toBeVisible();
-  // 送れたら本文は空になる
-  await expect(page.getByLabel("メッセージ本文")).toHaveValue("");
+  // 受け付けたら進み具合のページへ移る
+  await expect(page).toHaveURL(/\/jobs\/[0-9a-f-]{36}$/);
+  await page.goto("/line-send");
+
+  // 同じ本文の一斉送信が終わっていなければ、確かめる（二重に届かないように）
+  await send(`${prefix}1回目`);
+  const duplicate = page.getByRole("alert").filter({ hasText: "まだ終わっていません" });
+  await expect(duplicate).toBeVisible();
+  await expect(duplicate.getByRole("link", { name: "終わっていない一斉送信を見る" })).toBeVisible();
+  // それでも送ると、回数の制限で断られる（1 分に 1 回）
+  await duplicate.getByRole("button", { name: "それでも送信する" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "短い間に続けて送信しています" })).toBeVisible();
+
   await send(`${prefix}2回目`);
   await expect(page.getByRole("alert").filter({ hasText: "短い間に続けて送信しています" })).toBeVisible();
   // 断られても、入力した本文は消えない
   await expect(page.getByLabel("メッセージ本文")).toHaveValue(`${prefix}2回目`);
-  await expect(page.getByText(/件中、\d+件送信しました/)).toHaveCount(0);
+  await expect(page).toHaveURL(/\/line-send$/);
 
   await page.reload();
   await expect(page.getByRole("row").filter({ hasText: `${prefix}1回目` })).toHaveCount(1);

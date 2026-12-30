@@ -113,3 +113,33 @@ describe("withRateLimit", () => {
     expect(logAuditEvent).not.toHaveBeenCalled();
   });
 });
+
+describe("withRateLimit の precheck（数える前の確認）", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    prismaMock.$transaction.mockImplementation((async (fn: (tx: unknown) => unknown) => fn(prismaMock)) as never);
+    vi.mocked(auditLogData).mockImplementation(async (p) => p as never);
+    prismaMock.auditLog.create.mockClear();
+    prismaMock.auditLog.count.mockClear();
+  });
+
+  it("値を返したら、数えず・実行せず・記録せずに返す（上限に達していても）", async () => {
+    prismaMock.auditLog.count.mockResolvedValue(99);
+    const run = vi.fn(async () => "run");
+
+    const result = await withRateLimit(recruiter, RATE_RULES.lineBroadcast, run, () => ({}), async () => "early");
+
+    expect(result).toEqual({ ok: true, value: "early" });
+    expect(run).not.toHaveBeenCalled();
+    expect(prismaMock.auditLog.count).not.toHaveBeenCalled();
+    expect(prismaMock.auditLog.create).not.toHaveBeenCalled();
+    expect(logAuditEvent).not.toHaveBeenCalled();
+    expect(logSecurityEvent).not.toHaveBeenCalled();
+  });
+
+  it("null なら、いつもどおり数える", async () => {
+    prismaMock.auditLog.count.mockResolvedValue(1);
+    const result = await withRateLimit(recruiter, RATE_RULES.lineBroadcast, async () => "run", () => ({}), async () => null);
+    expect(result).toEqual({ ok: false });
+  });
+});

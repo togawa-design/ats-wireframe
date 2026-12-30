@@ -175,7 +175,7 @@ test("他人の書き出しは、画面でもダウンロードでも開けず�
   const page = await context.newPage();
   for (const target of [id, "00000000-0000-4000-8000-000000000000"]) {
     await page.goto(`/jobs/${target}`);
-    await expect(page.getByRole("heading", { name: "書き出しが見つかりません" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "ページが見つかりません" })).toBeVisible();
     await expect(page.getByRole("link", { name: "CSV をダウンロード" })).toHaveCount(0);
     const res = await context.request.get(`/api/files/exports/${target}`, { maxRedirects: 0 });
     expect(res.status()).toBe(404);

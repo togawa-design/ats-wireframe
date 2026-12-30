@@ -362,6 +362,7 @@ model Applicant {
   call_logs         CallLog[]
   survey_recipients SurveyRecipient[]
   survey_responses  SurveyResponse[]
+  job_recipients    JobRecipient[]
 
   @@index([email], map: "applicant_email_idx")
   @@index([sf_contact_id], map: "applicant_sf_idx")
@@ -603,7 +604,8 @@ model LineMessage {
 
   @@index([applicant_id, sent_at(sort: Desc)], map: "linemsg_applicant_idx")
   @@index([is_read, direction, sent_at], map: "linemsg_unread_idx")
-  @@index([broadcast_id], map: "linemsg_broadcast_idx")
+  // 1 回の一斉送信で同じ相手の履歴を 2 行にしない（ADR-0003。broadcast_id が NULL の行は対象外。索引も兼ねる）
+  @@unique([broadcast_id, applicant_id], map: "linemsg_broadcast_applicant_key")
 }
 
 /// FR033: LINE一斉送信の送信履歴(1回の一斉送信操作を1レコードにまとめる)。
@@ -617,7 +619,10 @@ model LineBroadcast {
   sent_count      Int
   sent_by         String   @db.Uuid
   sent_at         DateTime @default(now())
+  // 裏で送るジョブ（ADR-0003）。昔の同期の送信は NULL
+  job_id          String?  @unique @db.Uuid
 
+  job      BackgroundJob? @relation(fields: [job_id], references: [id], onDelete: SetNull)
   tag      Tag?          @relation(fields: [tag_id], references: [id])
   sender   Staff         @relation(fields: [sent_by], references: [id])
   messages LineMessage[]
@@ -685,8 +690,27 @@ model SurveyResponse {
 enum BackgroundJobType {
   export_applicants
   export_offers
+  line_broadcast
 
   @@map("background_job_type")
+}
+
+/// 送信先 1 人ごとの状態（ADR-0003 の相手の状態）
+enum JobRecipientStatus {
+  /// 未送信（準備で作る）
+  pending
+  /// 送ったかもしれない（LINE を呼ぶ直前に書く）
+  sending
+  /// LINE が受け付けた（届いたことではない）
+  sent
+  /// 受け付けられていない
+  failed
+  /// 届いたか分からない（期限を超えた・止めた）。自動では送り直さない
+  unknown
+  /// 送らなかった（対象でなくなった・止めた）
+  skipped
+
+  @@map("job_recipient_status")
 }
 
 /// 裏で動かす処理の状態（ADR-0003）
@@ -736,10 +760,40 @@ model BackgroundJob {
   updated_at      DateTime            @updatedAt
   started_at      DateTime?
   finished_at     DateTime?
+  // 一時停止した時刻（一時停止のまま 30 日を超えたら取り消す。操作で更新時刻が進んでも延ばさない）
+  paused_at       DateTime?
 
-  creator Staff @relation(fields: [created_by], references: [id], onDelete: Cascade)
+  creator    Staff          @relation(fields: [created_by], references: [id], onDelete: Cascade)
+  recipients JobRecipient[]
+  broadcast  LineBroadcast?
 
   @@unique([created_by, idempotency_key], map: "background_job_idempotency_key")
   @@index([created_by, created_at(sort: Desc)], map: "background_job_creator_idx")
   @@index([status, updated_at], map: "background_job_status_idx")
+}
+
+/// 送信のジョブの送信先 1 人ごとの行（ADR-0003）。本文と LINE の ID を持つので、ジョブが終わってから 30 日で消す
+model JobRecipient {
+  id                 String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  job_id             String             @db.Uuid
+  applicant_id       String             @db.Uuid
+  status             JobRecipientStatus @default(pending)
+  // 同じリトライキーで送ったまとまりの人数（再送のときに、まとまりが変わっていないかを確かめる）
+  batch_size         Int?
+  // LINE の X-Line-Retry-Key（24 時間有効）
+  retry_key          String?            @db.Uuid
+  // 送ったときの LINE の ID と本文（差し込みのある push のときだけ本文を残す）
+  sent_to            String?            @db.VarChar(50)
+  content            String?
+  first_attempted_at DateTime?
+  // 失敗・要確認・対象外の理由（短い分類。LINE の応答の本文は入れない）
+  error_code         String?            @db.VarChar(50)
+  updated_at         DateTime           @updatedAt
+
+  job       BackgroundJob @relation(fields: [job_id], references: [id], onDelete: Cascade)
+  applicant Applicant     @relation(fields: [applicant_id], references: [id], onDelete: Cascade)
+
+  @@unique([job_id, applicant_id], map: "job_recipient_job_applicant_key")
+  @@index([job_id, status, id], map: "job_recipient_status_idx")
+  @@index([applicant_id], map: "job_recipient_applicant_idx")
 }

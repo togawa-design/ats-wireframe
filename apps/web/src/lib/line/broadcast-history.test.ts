@@ -19,6 +19,7 @@ const broadcast = (id: string, sentAt: Date) => ({
   sent_count: 39_998,
   tag: { name: "理系" },
   sender: { name: "採用太郎" },
+  job: id === "b1" ? { id: "job-1", status: "running" } : null,
 });
 
 describe("getBroadcastHistory", () => {
@@ -41,8 +42,10 @@ describe("getBroadcastHistory", () => {
         recipientCount: 40_000,
         sentCount: 39_998,
         openedCount: 12,
+        jobId: "job-1",
+        jobStatus: "running",
       },
-      expect.objectContaining({ id: "b2", openedCount: 0 }),
+      expect.objectContaining({ id: "b2", openedCount: 0, jobId: null }),
     ]);
     // 送信先の明細は読まない
     expect(prismaMock.lineBroadcast.findMany.mock.calls[0][0]).not.toHaveProperty("include.messages");

@@ -129,3 +129,22 @@ describe("enqueueJobStep（direct）", () => {
     expect(runJobStep).toHaveBeenCalledTimes(5);
   });
 });
+
+describe("一斉送信のキュー", () => {
+  const LINE_QUEUE = "projects/p/locations/asia-northeast1/queues/line";
+
+  it.each([
+    ["line_broadcast", LINE_QUEUE],
+    ["export_offers", QUEUE],
+  ] as const)("%s は %s に積む", async (type, queue) => {
+    vi.stubEnv("JOBS_LINE_QUEUE", LINE_QUEUE);
+    await enqueueJobStep(task, type);
+    expect(JSON.stringify(clientRequest.mock.calls[0][0])).toContain(queue);
+  });
+
+  it("LINE のキューの設定がなければ失敗し、書き出しのキューには積まない", async () => {
+    vi.stubEnv("JOBS_LINE_QUEUE", "");
+    await expect(enqueueJobStep(task, "line_broadcast")).rejects.toThrow();
+    expect(clientRequest).not.toHaveBeenCalled();
+  });
+});
