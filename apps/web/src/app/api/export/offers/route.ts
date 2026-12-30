@@ -2,8 +2,8 @@ import { NextResponse } from "next/server";
 import { getCurrentStaff } from "@/lib/auth";
 import { canExport, restrictedPositionType } from "@/lib/permissions";
 import { logPermissionDenied } from "@/lib/security-log";
-import { getOfferAndAcceptanceSelections, parseFromDate, parseToDate } from "@/lib/analytics";
-import { toCsv } from "@/lib/csv";
+import { iterateOfferAndAcceptanceSelections, parseFromDate, parseToDate } from "@/lib/analytics";
+import { csvStreamResponse } from "@/lib/csv-stream";
 import { recordAuditLog } from "@/lib/audit-log";
 
 /** FR052: 内定者・承諾者一覧CSV。FR103: ?from=&to=(YYYY-MM-DD)で集計期間を指定できる。 */
@@ -18,33 +18,43 @@ export async function GET(request: Request) {
   await recordAuditLog({ staffId: staff.id, action: "export", targetType: "offers" });
 
   const { searchParams } = new URL(request.url);
-  const selections = await getOfferAndAcceptanceSelections({
-    positionType: restrictedPositionType(staff),
-    from: parseFromDate(searchParams.get("from") ?? undefined),
-    to: parseToDate(searchParams.get("to") ?? undefined),
+  // 1,000 件ずつ読んで書き出す（全件を一度にメモリへ載せない）
+  return csvStreamResponse({
+    batches: iterateOfferAndAcceptanceSelections({
+      positionType: restrictedPositionType(staff),
+      from: parseFromDate(searchParams.get("from") ?? undefined),
+      to: parseToDate(searchParams.get("to") ?? undefined),
+    }),
+    headers: [
+      { key: "last_name", label: "姓" },
+      { key: "first_name", label: "名" },
+      { key: "email", label: "メールアドレス" },
+      { key: "school", label: "学校" },
+      { key: "stage", label: "ステージ" },
+      { key: "assignee", label: "担当者" },
+    ],
+    toRow: toOfferRow,
+    filename: `offers_${Date.now()}.csv`,
+    staffId: staff.id,
+    targetType: "offers",
+    failureMessage: "内定者・承諾者の CSV の書き出しが途中で失敗しました",
   });
-  const rows = selections.map((selection) => ({
+}
+
+/** 書き出しに使う項目だけ */
+type OfferSelection = {
+  applicant: { last_name: string; first_name: string; email: string; school: { name: string } | null };
+  current_stage: { name: string };
+  assignee: { name: string } | null;
+};
+
+function toOfferRow(selection: OfferSelection) {
+  return {
     last_name: selection.applicant.last_name,
     first_name: selection.applicant.first_name,
     email: selection.applicant.email,
     school: selection.applicant.school?.name ?? "",
     stage: selection.current_stage.name,
     assignee: selection.assignee?.name ?? "",
-  }));
-
-  const csv = toCsv(rows, [
-    { key: "last_name", label: "姓" },
-    { key: "first_name", label: "名" },
-    { key: "email", label: "メールアドレス" },
-    { key: "school", label: "学校" },
-    { key: "stage", label: "ステージ" },
-    { key: "assignee", label: "担当者" },
-  ]);
-
-  return new NextResponse(csv, {
-    headers: {
-      "Content-Type": "text/csv; charset=utf-8",
-      "Content-Disposition": `attachment; filename="offers_${Date.now()}.csv"`,
-    },
-  });
+  };
 }

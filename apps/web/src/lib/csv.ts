@@ -8,7 +8,7 @@ function escapeCsvValue(value: unknown): string {
   return str;
 }
 
-type CsvHeaders<T> = { key: keyof T & string; label: string }[];
+export type CsvHeaders<T> = { key: keyof T & string; label: string }[];
 
 /** Excelでの文字化け対策で先頭に付ける BOM。 */
 export const CSV_BOM = "\uFEFF";

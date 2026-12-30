@@ -180,7 +180,7 @@ function offerWhere(filters: AnalyticsFilters): Prisma.SelectionWhereInput {
 /**
  * FR052: 内定者・承諾者一覧(現在のステージがoffer/acceptanceの応募者)。
  * page を渡すと 50 件ずつのページ送りにする（画面用。cursor は今の条件で見られる行のものだけを使う）。
- * CSV の書き出しは page なしで全件。
+ * CSV の書き出しは iterateOfferAndAcceptanceSelections（塊ごとに読む）。
  */
 export async function getOfferAndAcceptanceSelections(
   filters: AnalyticsFilters = {},
@@ -195,6 +195,47 @@ export async function getOfferAndAcceptanceSelections(
     orderBy: [{ applicant: { created_at: "desc" } }, { id: "desc" }],
     ...(page ? cursorArgs(cursor) : {}),
   });
+}
+
+const OFFER_EXPORT_INCLUDE = {
+  applicant: { include: { school: true } },
+  current_stage: true,
+  assignee: true,
+} as const;
+
+/**
+ * FR052: 内定者・承諾者の CSV 用に、batchSize 件ずつ一覧と同じ順（応募者の登録日時・選考の id の新しい順）で返す。
+ * 続きは行の値で指定する（cursor の行が書き出し中に消えても、続きが欠けないように）。
+ */
+export async function* iterateOfferAndAcceptanceSelections(filters: AnalyticsFilters = {}, batchSize = 1000) {
+  const where = offerWhere(filters);
+  let last: { created_at: Date; id: string } | undefined;
+  for (;;) {
+    const batch = await prisma.selection.findMany({
+      where: {
+        AND: [
+          where,
+          ...(last
+            ? [
+                {
+                  OR: [
+                    { applicant: { created_at: { lt: last.created_at } } },
+                    { applicant: { created_at: last.created_at }, id: { lt: last.id } },
+                  ],
+                },
+              ]
+            : []),
+        ],
+      },
+      include: OFFER_EXPORT_INCLUDE,
+      orderBy: [{ applicant: { created_at: "desc" } }, { id: "desc" }],
+      take: batchSize,
+    });
+    if (batch.length > 0) yield batch;
+    if (batch.length < batchSize) return;
+    const tail = batch[batch.length - 1];
+    last = { created_at: tail.applicant.created_at, id: tail.id };
+  }
 }
 
 /** FR052: 内定者・承諾者の人数。 */

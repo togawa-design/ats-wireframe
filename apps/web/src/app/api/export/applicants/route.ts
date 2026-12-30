@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
 import { getCurrentStaff } from "@/lib/auth";
 import { canExport, restrictedPositionType } from "@/lib/permissions";
-import { logPermissionDenied, logSecurityEvent } from "@/lib/security-log";
+import { logPermissionDenied } from "@/lib/security-log";
 import { iterateApplicantsForExport } from "@/lib/analytics";
-import { CSV_BOM, csvHeaderLine, csvLines } from "@/lib/csv";
+import { csvStreamResponse } from "@/lib/csv-stream";
 import { recordAuditLog } from "@/lib/audit-log";
 
 const APPLICANT_TYPE_LABELS: Record<string, string> = {
@@ -34,47 +34,14 @@ export async function GET() {
     { key: "current_stage", label: "現在のステージ" },
     { key: "created_at", label: "登録日時" },
   ];
-  const batches = iterateApplicantsForExport(restrictedPositionType(staff));
-  const encoder = new TextEncoder();
-
-  // 1,000 件ずつ読んで書き出す（全件を一度にメモリへ載せない）
-  const stream = new ReadableStream<Uint8Array>({
-    start(controller) {
-      controller.enqueue(encoder.encode(CSV_BOM + csvHeaderLine(headers)));
-    },
-    async pull(controller) {
-      try {
-        const { value: batch, done } = await batches.next();
-        if (done) {
-          controller.close();
-          return;
-        }
-        const lines = csvLines(batch.map(toExportRow), headers);
-        controller.enqueue(encoder.encode("\r\n" + lines.join("\r\n")));
-      } catch (e) {
-        // 途中で読めなくなったら、書き出しを止めてエラーにする（途中までのファイルを完全なものと見せない）
-        await logSecurityEvent({
-          event: "data.exported",
-          result: "failure",
-          severity: "ERROR",
-          reason: "export_stream_failed",
-          message: "応募者の CSV の書き出しが途中で失敗しました",
-          staffId: staff.id,
-          targetType: "applicants",
-        });
-        controller.error(e);
-      }
-    },
-    async cancel() {
-      await batches.return(undefined);
-    },
-  });
-
-  return new NextResponse(stream, {
-    headers: {
-      "Content-Type": "text/csv; charset=utf-8",
-      "Content-Disposition": `attachment; filename="applicants_${Date.now()}.csv"`,
-    },
+  return csvStreamResponse({
+    batches: iterateApplicantsForExport(restrictedPositionType(staff)),
+    headers,
+    toRow: toExportRow,
+    filename: `applicants_${Date.now()}.csv`,
+    staffId: staff.id,
+    targetType: "applicants",
+    failureMessage: "応募者の CSV の書き出しが途中で失敗しました",
   });
 }
 

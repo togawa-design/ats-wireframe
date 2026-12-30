@@ -17,11 +17,10 @@ import { isUuid } from "@/lib/uuid";
 import { PageNav } from "@/components/page-nav";
 import { cursorArgs, pageHref, parseCursor, splitPage } from "@/lib/pagination";
 import type { Prisma } from "@/generated/prisma/client";
+import { choiceCountKey, countSurveyChoices } from "@/lib/survey-choice-counts";
 
 /** 未回答の人の名前は、この人数まで出す（残りは人数だけ） */
 const UNRESPONDED_NAMES = 50;
-/** 選択肢ごとの件数を同時に数える数 */
-const CHOICE_COUNT_CONCURRENCY = 4;
 
 type Answer = { questionId: string; value: unknown };
 
@@ -44,30 +43,8 @@ export default async function SurveyDetailPage({ params, searchParams }: PagePro
     survey_id: id,
     applicant: { AND: [visible, { survey_responses: { none: { survey_id: id } } }] },
   };
-  // 選択式の集計は、選択肢ごとに DB で数える（回答を全件読まない）。
-  // 回答は [{questionId, value}] の配列なので、jsonb の包含（@>）で「その質問にその選択肢を選んだ」を表す
-  const choiceQuestions = questions.filter((q) => q.type !== "text");
-  // 選択肢が多くても DB の接続を使い切らないよう、同時に数えるのは CHOICE_COUNT_CONCURRENCY 個まで
-  const choiceTargets = choiceQuestions.flatMap((q) => (q.options ?? []).map((option) => ({ q, option })));
-  const choiceCountsPromise = (async () => {
-    const results: (readonly [string, number])[] = [];
-    for (let i = 0; i < choiceTargets.length; i += CHOICE_COUNT_CONCURRENCY) {
-      const chunk = choiceTargets.slice(i, i + CHOICE_COUNT_CONCURRENCY);
-      results.push(
-        ...(await Promise.all(
-          chunk.map(async ({ q, option }) => {
-            // 単一選択は値そのもの、複数選択は値の配列に入っているか
-            const value = q.type === "multi_choice" ? [option] : option;
-            const count = await prisma.surveyResponse.count({
-              where: { ...responseWhere, answers: { array_contains: [{ questionId: q.id, value }] } },
-            });
-            return [`${q.id}\u0000${option}`, count] as const;
-          })
-        ))
-      );
-    }
-    return results;
-  })();
+  // 選択式の集計は、DB で質問・選択肢ごとにまとめて数える（回答を全件読まない）
+  const choiceCountsPromise = countSurveyChoices(id, staff, questions);
   // 自由記述は、新しい回答から 50 件ずつ
   const requestedCursor = parseCursor(query);
   const cursor =
@@ -98,7 +75,6 @@ export default async function SurveyDetailPage({ params, searchParams }: PagePro
         : Promise.resolve([]),
       choiceCountsPromise,
     ]);
-  const countOf = new Map(choiceCounts);
   const { items: textResponses, nextCursor } = splitPage(textRows);
   const answerOf = (answers: unknown, questionId: string) =>
     (answers as Answer[]).find((a) => a.questionId === questionId);
@@ -178,7 +154,7 @@ export default async function SurveyDetailPage({ params, searchParams }: PagePro
                 <ul className="mt-1 flex flex-col gap-1 text-sm text-muted-foreground">
                   {(q.options ?? []).map((option) => (
                     <li key={option}>
-                      {option}: {(countOf.get(`${q.id}\u0000${option}`) ?? 0).toLocaleString()}件
+                      {option}: {(choiceCounts.get(choiceCountKey(q.id, option)) ?? 0).toLocaleString()}件
                     </li>
                   ))}
                 </ul>
