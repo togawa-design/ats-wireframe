@@ -386,6 +386,18 @@ scenario("アンケートの届いたか分からない相手は、台帳に残�
   expect(out.ledger).toEqual(["sent", "sent"]);
 });
 
+scenario("アンケートのタイトルに {{last_name}} があっても差し込まず、文字のまま multicast で送る", "surveyPlaceholder", (out: {
+  status: string;
+  paths: string[];
+  literal: boolean;
+  filled: number;
+}) => {
+  expect(out.status).toBe("completed");
+  expect(out.paths).toEqual(["multicast"]);
+  expect(out.literal).toBe(true);
+  expect(out.filled).toBe(0);
+});
+
 scenario("前のリマインドのジョブの後始末は、後のジョブが書いた reminded_at を消さない（自分の印は消す）", "surveyRemindMarks", (out: {
   cancelled: { aPaused: object; aSwept: object; afterA: string[]; unchanged: boolean; again: string; requests: number };
   resent: {

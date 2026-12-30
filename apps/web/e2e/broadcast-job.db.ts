@@ -827,6 +827,29 @@ async function main() {
       };
     },
 
+    /** アンケートのタイトルに {{last_name}} があっても差し込まず、文字のまま multicast で送る（ADR-0003） */
+    async surveyPlaceholder() {
+      line.reset();
+      enqueued.length = 0;
+      const a = await audience(3);
+      const title = `${prefix}{{last_name}}さん向け`;
+      const survey = await prisma.survey.create({ data: { title, questions: [], status: "published" } });
+      currentStaff = await createStaff("admin");
+      const f = new FormData();
+      f.set("idempotency_key", crypto.randomUUID());
+      f.set("tag_id", a.tag.id);
+      const started = await surveyActions.startSurveySend(survey.id, f);
+      if (!started.ok) throw new Error(started.error);
+      for (let i = 0; i < 3 && ["queued", "running"].includes((await getJob(started.jobId)).status); i++) await step(started.jobId);
+      const recipients = await prisma.jobRecipient.findMany({ where: { job_id: started.jobId }, select: { content: true } });
+      return {
+        status: (await getJob(started.jobId)).status,
+        paths: line.requests.map((r) => r.path),
+        literal: line.requests.every((r) => r.text.startsWith(`アンケート「${title}」`)),
+        filled: recipients.filter((r) => r.content !== null && !r.content.includes("{{last_name}}")).length,
+      };
+    },
+
     /**
      * リマインドの確保の印はジョブの ID で見分ける: 前のジョブの後始末（取り消しの後の掃除・失敗の解放・送り直し）が、
      * 後から作った別のリマインドのジョブの reminded_at を消さない。自分の印は消す

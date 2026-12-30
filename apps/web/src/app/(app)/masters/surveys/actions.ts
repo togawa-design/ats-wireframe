@@ -87,6 +87,8 @@ export async function deleteSurvey(id: string) {
     await tx.survey.delete({ where: { id } });
   });
   revalidatePath("/masters/surveys");
+  // 動いているジョブがあって消さなかったときは、詳細を読み直して「進み具合を見る」の表示に切り替える
+  revalidatePath(`/masters/surveys/${id}`);
 }
 
 /** 公開するとLIFFページから回答を受け付けられるようになり、送信対象にできる。 */

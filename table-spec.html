@@ -1404,7 +1404,7 @@
           <tr><td><code>id</code></td><td>UUID</td><td>NO</td><td><span class="badge badge-pk">PK</span></td></tr>
           <tr><td><code>survey_id</code></td><td>UUID</td><td>NO</td><td><span class="badge badge-fk">FK</span> → <span class="fk-ref">Survey.id</span> ON DELETE CASCADE。(survey_id, applicant_id) が一意</td></tr>
           <tr><td><code>applicant_id</code></td><td>UUID</td><td>NO</td><td><span class="badge badge-fk">FK</span> → <span class="fk-ref">Applicant.id</span> ON DELETE CASCADE</td></tr>
-          <tr><td><code>sent_at</code></td><td>TIMESTAMP</td><td>NO</td><td>案内を送った時刻。リマインドは、ここから 1 時間たった相手だけ</td></tr>
+          <tr><td><code>sent_at</code></td><td>TIMESTAMP</td><td>NO</td><td>送信のジョブがこの相手を確保した時刻（送る直前。送り直しで確保し直すと更新される）。リマインドは、ここから 1 時間たった相手だけ</td></tr>
           <tr><td><code>reminded_at</code></td><td>TIMESTAMP</td><td>YES</td><td>最後にリマインドした時刻。リマインドのジョブが送る前に書いて相手を確保し、送れなかったら NULL に戻す</td></tr>
           <tr><td><code>reminded_job_id</code></td><td>UUID</td><td>YES</td><td>reminded_at を書いたリマインドのジョブ。送れなかったときは、このジョブが書いた印だけを消す（後の別のジョブの印を消さない）</td></tr>
           <tr><td><code>status</code></td><td>survey_recipient_status</td><td>NO</td><td><span class="badge badge-enum">ENUM</span> 'sending'（送信中） / 'sent'（LINE が受け付けた） / 'unknown'（届いたか分からない）。DEFAULT 'sent'（ジョブより前の行）。受け付けられなかった相手の行は消し、次の送信の対象に戻す。送信数・未回答・リマインドは 'sent' だけを数える</td></tr>

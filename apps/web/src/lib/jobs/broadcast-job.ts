@@ -147,7 +147,8 @@ export async function runBroadcastStep(job: BackgroundJob, token: string, contro
   }
 
   // 送信
-  const personalized = hasPlaceholders(params.text);
+  // アンケートの本文はタイトルと LIFF の URL を文字のまま送る（タイトルに {{...}} があっても差し込まない。ADR-0003）
+  const personalized = !isSurveyJobType(job.type) && hasPlaceholders(params.text);
   for (;;) {
     if (Date.now() >= deadline) return continueLater(job, token);
     // 一時停止・取り消しで占有が外されていたら、ここでやめる（占有も延ばす）
