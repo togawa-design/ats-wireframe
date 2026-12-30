@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { getCurrentStaff } from "@/lib/auth";
 import { logPermissionDenied, logSecurityEvent } from "@/lib/security-log";
 import { deleteApplicantFiles } from "@/lib/firebase/storage";
+import { purgeExportFiles } from "@/lib/jobs/sweeper";
 import { auditLogData, logAuditEvent } from "@/lib/audit-log";
 import { revalidatePath } from "next/cache";
 import { APPLICANT_ACCESS_DENIED } from "@/lib/applicant-access";
@@ -23,6 +24,7 @@ vi.mock("@/lib/security-log", () => ({
 vi.mock("@/lib/firebase/storage", () => ({
   deleteApplicantFiles: vi.fn(),
 }));
+vi.mock("@/lib/jobs/sweeper", () => ({ purgeExportFiles: vi.fn() }));
 vi.mock("@/lib/audit-log", () => ({
   auditLogData: vi.fn(),
   logAuditEvent: vi.fn(),
@@ -401,5 +403,45 @@ describe("createApplicant の職種区分の確認（FR095）", () => {
       data: expect.objectContaining({ position_type: saved }),
     });
     expect(logPermissionDenied).not.toHaveBeenCalled();
+  });
+});
+
+describe("deleteApplicant の書き出しのファイルの後片付け", () => {
+  beforeEach(() => vi.mocked(getCurrentStaff).mockResolvedValue(mockStaff));
+
+  it("DB の削除の後に、残っている書き出しのファイルを消す", async () => {
+    await deleteApplicant(APPLICANT_ID);
+
+    expect(purgeExportFiles).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(prismaMock.$transaction).mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(purgeExportFiles).mock.invocationCallOrder[0]
+    );
+  });
+
+  it("消せなくても削除は成功にし、ERROR（export_cleanup_failed）を残す", async () => {
+    vi.mocked(purgeExportFiles).mockRejectedValue(new Error("storage down"));
+
+    await expect(deleteApplicant(APPLICANT_ID)).resolves.toBeUndefined();
+
+    expect(logSecurityEvent).toHaveBeenCalledWith(
+      expect.objectContaining({ event: "applicant.deleted", severity: "ERROR", reason: "export_cleanup_failed", targetId: APPLICANT_ID })
+    );
+    expect(revalidatePath).toHaveBeenCalledWith("/applicants");
+  });
+
+  it("書類のファイルを消せなくても、書き出しのファイルは消しに行く", async () => {
+    vi.mocked(deleteApplicantFiles).mockRejectedValue(new Error("storage down"));
+
+    await deleteApplicant(APPLICANT_ID);
+
+    expect(purgeExportFiles).toHaveBeenCalled();
+  });
+
+  it("DB の削除が失敗したら、消しに行かない", async () => {
+    prismaMock.$transaction.mockRejectedValue(new Error("db down"));
+
+    await expect(deleteApplicant(APPLICANT_ID)).rejects.toThrow("db down");
+
+    expect(purgeExportFiles).not.toHaveBeenCalled();
   });
 });

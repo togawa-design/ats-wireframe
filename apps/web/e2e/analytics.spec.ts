@@ -42,7 +42,7 @@ test("分析ページでファネルが表示され、CSVエクスポートが�
 
   await page.goto("/analytics");
   const downloadPromise = page.waitForEvent("download");
-  await page.getByRole("link", { name: "全応募者CSVエクスポート" }).click();
+  await page.getByRole("button", { name: "全応募者を CSV で書き出す" }).click();
   const download = await downloadPromise;
   expect(download.suggestedFilename()).toMatch(/^applicants_\d+\.csv$/);
 });

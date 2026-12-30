@@ -166,20 +166,22 @@ test("アンケートの送信・リマインドは、並んで動いても同�
   }
 });
 
-test("書き出しは 1 時間に 10 回までで、11 回目は 429 になる", async ({ browser }, testInfo) => {
+/** 画面のフォームと同じ形の書き出し */
+const postExport = (context: BrowserContext, url: string, headers?: Record<string, string>) =>
+  context.request.post(url, { form: { idempotency_key: crypto.randomUUID() }, headers, maxRedirects: 0 });
+
+test("書き出しは 1 時間に 10 回までで、11 回目は分析の画面に戻される", async ({ browser }, testInfo) => {
   const { context } = await loginAs(browser, testInfo.project.use.baseURL!, "export");
   for (let i = 0; i < 10; i++) {
     // 応募者と内定者を合わせて数える
-    const res = await context.request.get(i % 2 ? "/api/export/offers" : "/api/export/applicants");
+    const res = await postExport(context, i % 2 ? "/api/export/offers" : "/api/export/applicants");
     expect(res.status(), `${i + 1} 回目`).toBe(200);
     await res.body();
   }
   for (const url of ["/api/export/applicants", "/api/export/offers"]) {
-    const res = await context.request.get(url);
-    expect(res.status()).toBe(429);
-    expect(await res.json()).toEqual({
-      error: "書き出しの回数の上限（1 時間に 10 回）に達しました。時間をおいてから、もう一度お試しください",
-    });
+    const res = await postExport(context, url);
+    expect(res.status()).toBe(303);
+    expect(res.headers()["location"]).toBe("/analytics?export_error=rate_limited");
   }
   expect(uiState("export").exports).toBe(10);
 });
@@ -187,16 +189,16 @@ test("書き出しは 1 時間に 10 回までで、11 回目は 429 になる",
 test("別のサイトからの書き出しは 403 で、回数を使わない", async ({ browser }, testInfo) => {
   const { context } = await loginAs(browser, testInfo.project.use.baseURL!, "cross");
   for (const url of ["/api/export/applicants", "/api/export/offers"]) {
-    const res = await context.request.get(url, { headers: { "sec-fetch-site": "cross-site" } });
+    const res = await postExport(context, url, { "sec-fetch-site": "cross-site" });
     expect(res.status()).toBe(403);
   }
   expect(uiState("cross").exports).toBe(0);
-  // 画面のリンクからは書き出せる
+  // 画面のボタンからは書き出せる
   const page = await context.newPage();
   await page.goto("/analytics");
   const [download] = await Promise.all([
     page.waitForEvent("download"),
-    page.getByRole("link", { name: "全応募者CSVエクスポート" }).click(),
+    page.getByRole("button", { name: "全応募者を CSV で書き出す" }).click(),
   ]);
   expect(download.suggestedFilename()).toMatch(/^applicants_\d+\.csv$/);
 });

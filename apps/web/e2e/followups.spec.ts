@@ -82,7 +82,9 @@ test("内定者のCSVは1,000件を超えても全件を書き出し、アンケ
   const run = `${Date.now()}p`;
   try {
     const { surveyId, prefix, responses } = runDb<{ surveyId: string; prefix: string; responses: number }>(run, "seed-pages");
-    const res = await page.request.get("/api/export/offers?from=1998-01-01&to=1998-12-31");
+    const exportOffers = (from: string, to: string) =>
+      page.request.post("/api/export/offers", { form: { idempotency_key: crypto.randomUUID(), from, to } });
+    const res = await exportOffers("1998-01-01", "1998-12-31");
     expect(res.status()).toBe(200);
     expect(res.headers()["content-type"]).toBe("text/csv; charset=utf-8");
     expect(res.headers()["content-disposition"]).toMatch(/^attachment; filename="offers_\d+\.csv"$/);
@@ -94,7 +96,7 @@ test("内定者のCSVは1,000件を超えても全件を書き出し、アンケ
     expect(new Set(records.map((r) => r["メールアドレス"])).size).toBe(2005);
     expect(records.find((r) => r["メールアドレス"] === `${prefix}00000@example.com`)!["名"]).toBe('\'=1+1,"行"\r改');
 
-    const empty = await page.request.get("/api/export/offers?from=1995-01-01&to=1995-01-02");
+    const empty = await exportOffers("1995-01-01", "1995-01-02");
     expect((await empty.body()).toString("utf8")).toBe("\uFEFF姓,名,メールアドレス,学校,ステージ,担当者");
 
     await page.goto(`/masters/surveys/${surveyId}`);

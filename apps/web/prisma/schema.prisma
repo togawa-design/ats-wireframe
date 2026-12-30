@@ -88,6 +88,7 @@ model Staff {
   line_broadcasts_sent           LineBroadcast[]
   call_logs_recorded             CallLog[]              @relation("CallLogStaff")
   column_preference              StaffColumnPreference?
+  background_jobs_created        BackgroundJob[]
 
   @@index([email], map: "staff_email_idx")
   @@index([google_id], map: "staff_google_id_idx")
@@ -135,6 +136,8 @@ model AuditLog {
 
   @@index([staff_id, created_at], map: "audit_staff_idx")
   @@index([target_type, target_id], map: "audit_target_idx")
+  // 書き出しのジョブが、作成中・作成後の応募者の削除を確かめる（ADR-0003）
+  @@index([action, created_at], map: "audit_action_created_idx")
 }
 
 // ===== STEP 1: マスターデータ =====
@@ -676,4 +679,67 @@ model SurveyResponse {
 
   @@unique([survey_id, applicant_id])
   @@index([survey_id, submitted_at(sort: Desc), id(sort: Desc)], map: "survey_response_submitted_idx")
+}
+
+/// 裏で動かす処理の種類（ADR-0003）。LINE の送信は後の PR で足す
+enum BackgroundJobType {
+  export_applicants
+  export_offers
+
+  @@map("background_job_type")
+}
+
+/// 裏で動かす処理の状態（ADR-0003）
+enum BackgroundJobStatus {
+  queued
+  running
+  paused
+  completed
+  failed
+  cancelled
+
+  @@map("background_job_status")
+}
+
+/// 裏で動かす処理（ADR-0003）。状態の正本はこの表。Cloud Tasks は実行のきっかけと再試行だけを持つ。
+/// タスクは id と通し番号（next_seq）だけを運ぶ。占有（lease）を取った呼び出しだけが進める。
+model BackgroundJob {
+  id              String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  type            BackgroundJobType
+  status          BackgroundJobStatus @default(queued)
+  created_by      String              @db.Uuid
+  // 同じ操作の二重の送信で、ジョブを 2 つ作らない（画面が操作ごとに UUID を持たせる）
+  idempotency_key String              @db.Uuid
+  // 操作の対象（アンケートなど）。書き出しは無し
+  target_id       String?             @db.Uuid
+  // 条件（期間など）。個人情報を入れない
+  params          Json                @default("{}")
+  // 作成時の見てよい範囲（実行のたびに作成者の今の範囲と比べ、違えば止める）
+  scope           Json                @default("{}")
+  total           Int                 @default(0)
+  succeeded       Int                 @default(0)
+  failed          Int                 @default(0)
+  unknown         Int                 @default(0)
+  skipped         Int                 @default(0)
+  prepare_cursor  Json?
+  next_seq        Int                 @default(0)
+  // 失敗して再試行した回数（上限を超えたら failed）
+  attempts        Int                 @default(0)
+  lease_token     String?             @db.Uuid
+  lease_until     DateTime?
+  // 止まった・失敗した理由（短い分類。例外の文は入れない）
+  pause_reason    String?             @db.VarChar(50)
+  // 書き出しのファイルのパス（専用のバケット）。期限切れで消したら NULL
+  file_path       String?             @db.VarChar(200)
+  expires_at      DateTime?
+  created_at      DateTime            @default(now())
+  updated_at      DateTime            @updatedAt
+  started_at      DateTime?
+  finished_at     DateTime?
+
+  creator Staff @relation(fields: [created_by], references: [id], onDelete: Cascade)
+
+  @@unique([created_by, idempotency_key], map: "background_job_idempotency_key")
+  @@index([created_by, created_at(sort: Desc)], map: "background_job_creator_idx")
+  @@index([status, updated_at], map: "background_job_status_idx")
 }
