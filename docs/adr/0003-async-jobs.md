@@ -72,6 +72,8 @@
 
 本番は Cloud Run か Firebase App Hosting かが未定です。App Hosting も中は Cloud Run なので、設計は同じです。
 
+**追記（2026-12-30）: 本番は Cloud Run（東京リージョン）に決まりました**（小川さんと kanshi の決定。App Hosting は東京リージョンが使えない、rpa-worker と同じ組み込みの Cloud SQL 接続が使える、リクエストの期限を延ばせる、のため）。下の表の App Hosting の列は、決める前の比較として残します。環境変数は Cloud Run のサービスの設定に置きます。
+
 | 項目 | Cloud Run | Firebase App Hosting |
 |---|---|---|
 | 呼び先の URL | サービスの URL | 公開の URL（CDN を通る）か、裏の Cloud Run の URL。どちらを使うかは実装で確かめる |

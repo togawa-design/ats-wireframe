@@ -158,7 +158,8 @@ describe("runJobStep の作成者の確認（実行のたびに DB から読み�
     expect(updates().at(-1)).toEqual({ where: { id: JOB_ID, file_path: PATH }, data: { file_path: null } });
     expect(updateWith("failed")!.where).toEqual({ id: JOB_ID, lease_token: token() });
     expect(deleteExportCsv).toHaveBeenCalledWith(PATH);
-    expect(events()).toEqual([expect.objectContaining({ event: "job.failed", severity: "ERROR", reason })]);
+    // 業務の上で起きる止め方なので、通知の要る ERROR にはしない
+    expect(events()).toEqual([expect.objectContaining({ event: "job.failed", severity: "WARNING", reason })]);
   });
 
   it.each([
@@ -232,6 +233,7 @@ describe("runJobStep の作成中の応募者の削除", () => {
     expect(deleteExportCsv).toHaveBeenCalledWith(PATH);
     expect(updateWith("completed")).toBeUndefined();
     expect(updateWith("failed")!.data).toMatchObject({ pause_reason: "applicant_deleted_during_export" });
+    expect(events()).toContainEqual(expect.objectContaining({ event: "job.failed", severity: "WARNING", reason: "applicant_deleted_during_export" }));
   });
 });
 
@@ -262,6 +264,8 @@ describe("runJobStep の失敗の回数", () => {
     await expect(runJobStep(JOB_ID, 0)).resolves.toBe("skipped");
 
     expect(updateWith("failed")!.data.pause_reason).toBe("too_many_attempts");
+    // 何度も失敗したのは通知が要る失敗
+    expect(events()).toContainEqual(expect.objectContaining({ event: "job.failed", severity: "ERROR", reason: "too_many_attempts" }));
     expect(JSON.stringify(events())).not.toContain("secret");
   });
 
