@@ -22,6 +22,7 @@ vi.mock("@/lib/analytics", async () => {
 vi.mock("@/lib/audit-log", () => ({
   recordAuditLog: vi.fn(),
 }));
+vi.mock("@/lib/rate-limit", async () => (await import("@/lib/rate-limit.mock")).rateLimitMock());
 
 function makeRequest(query = "") {
   return new Request(`http://localhost/api/export/offers${query}`);

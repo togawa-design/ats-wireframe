@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import type { AuditAction, Prisma } from "@/generated/prisma/client";
 import { isOutsideBusinessHoursNow } from "@/lib/business-hours";
 import { logSecurityEvent, type SecurityEvent } from "@/lib/security-log";
+import { clientIpFromForwardedFor } from "@/lib/client-ip";
 
 /** 監査ログの action を、監視ルール §3.2 の構造化ログの event 名に対応づける。 */
 const EVENT_BY_ACTION: Record<AuditAction, SecurityEvent> = {
@@ -40,7 +41,7 @@ type AuditLogParams = {
 /** AuditLog の 1 行の中身を作る。ほかの更新と同じトランザクションで書くときに使う。 */
 export async function auditLogData(params: AuditLogParams): Promise<Prisma.AuditLogUncheckedCreateInput> {
   const headersList = await headers();
-  const ipAddress = headersList.get("x-forwarded-for")?.split(",")[0]?.trim() ?? "unknown";
+  const ipAddress = clientIpFromForwardedFor(headersList.get("x-forwarded-for"));
   return {
     staff_id: params.staffId,
     action: params.action,

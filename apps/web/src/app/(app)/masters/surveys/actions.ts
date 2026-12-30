@@ -6,7 +6,7 @@ import { accessibleApplicantWhere } from "@/lib/applicant-access";
 import { getCurrentStaff } from "@/lib/auth";
 import { assertCanSendLine } from "@/lib/permissions";
 import { sendTextMessage, describeLineSendError } from "@/lib/line/client";
-import { recordAuditLog } from "@/lib/audit-log";
+import { RATE_LIMIT_MESSAGE, RATE_RULES, withRateLimit } from "@/lib/rate-limit";
 
 export type SurveyActionResult = { ok: true } | { ok: false; error: string };
 export type SurveySendResult =
@@ -149,6 +149,15 @@ export async function sendSurvey(surveyId: string, formData: FormData): Promise<
     select: { id: true, line_user_id: true },
   });
 
+  // 回数の制限を確かめ、送る前に監査ログを書く（途中で止まっても、誰が始めたかが残る）
+  const started = await withRateLimit(
+    staff,
+    RATE_RULES.lineBroadcast,
+    async () => null,
+    () => ({ targetType: "Survey", targetId: surveyId, afterValue: { kind: "send", recipient_count: recipients.length } })
+  );
+  if (!started.ok) return { ok: false, error: RATE_LIMIT_MESSAGE.line_broadcast };
+
   const text = `アンケート「${survey.title}」にご協力ください。\n${liffUrl}`;
   let successCount = 0;
   let failureCount = 0;
@@ -166,14 +175,6 @@ export async function sendSurvey(surveyId: string, formData: FormData): Promise<
     }
   }
 
-  await recordAuditLog({
-    staffId: staff.id,
-    action: "line_send",
-    targetType: "Survey",
-    targetId: surveyId,
-    afterValue: { recipient_count: recipients.length, sent_count: successCount },
-  });
-
   revalidatePath(`/masters/surveys/${surveyId}`);
   return { ok: true, successCount, failureCount, total: recipients.length };
 }
@@ -186,6 +187,9 @@ export async function remindSurvey(surveyId: string): Promise<SurveySendResult> 
 
   const survey = await prisma.survey.findUnique({ where: { id: surveyId } });
   if (!survey) return { ok: false, error: "アンケートが見つかりません" };
+  if (survey.status !== "published") {
+    return { ok: false, error: "公開中のアンケートだけリマインドできます" };
+  }
 
   let liffUrl: string;
   try {
@@ -198,12 +202,24 @@ export async function remindSurvey(surveyId: string): Promise<SurveySendResult> 
     where: {
       survey_id: surveyId,
       applicant: {
+        // 送信と同じく、LINE は新卒・連携済みの応募者だけ（FR115）
+        hire_type: "new_grad",
+        line_user_id: { not: null },
         survey_responses: { none: { survey_id: surveyId } },
         AND: [accessibleApplicantWhere(staff)],
       },
     },
     include: { applicant: { select: { id: true, line_user_id: true } } },
   });
+
+  // 回数の制限を確かめ、送る前に監査ログを書く（リマインドも送信として記録する）
+  const started = await withRateLimit(
+    staff,
+    RATE_RULES.lineBroadcast,
+    async () => null,
+    () => ({ targetType: "Survey", targetId: surveyId, afterValue: { kind: "remind", recipient_count: unresponded.length } })
+  );
+  if (!started.ok) return { ok: false, error: RATE_LIMIT_MESSAGE.line_broadcast };
 
   const text = `【リマインド】アンケート「${survey.title}」にまだご回答いただいていません。\n${liffUrl}`;
   let successCount = 0;

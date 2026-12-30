@@ -1,0 +1,87 @@
+import "server-only";
+import type { AuditAction, Prisma } from "@/generated/prisma/client";
+import { prisma } from "@/lib/prisma";
+import { auditLogData, logAuditEvent } from "@/lib/audit-log";
+import { logSecurityEvent } from "@/lib/security-log";
+
+type Staff = { id: string; role: string };
+
+/** 回数の制限（security.html のレート制限）。監査ログの行を数える */
+type RateRule = {
+  /** 制限の名前（ログの reason・ロックの鍵に使う） */
+  name: "line_broadcast" | "export";
+  action: AuditAction;
+  /** 数える監査ログの target_type */
+  targetTypes: string[];
+  windowMs: number;
+  limit: (staff: Staff) => number;
+};
+
+export const RATE_RULES = {
+  /** LINE の一斉送信（アンケートの送信・リマインドを含む）: 1 回/分（管理者は 3 回/分） */
+  lineBroadcast: {
+    name: "line_broadcast",
+    action: "line_send",
+    targetTypes: ["LineBroadcast", "Survey"],
+    windowMs: 60_000,
+    limit: (staff) => (staff.role === "admin" ? 3 : 1),
+  },
+  /** データの書き出し（応募者・内定者の CSV）: 10 回/時 */
+  export: {
+    name: "export",
+    action: "export",
+    targetTypes: ["applicants", "offers"],
+    windowMs: 60 * 60_000,
+    limit: () => 10,
+  },
+} satisfies Record<string, RateRule>;
+
+type AuditParams = Omit<Parameters<typeof auditLogData>[0], "staffId" | "action">;
+
+/**
+ * 回数の制限を確かめ、超えていなければ監査ログを書いてから run を同じトランザクションで実行する。
+ * 判定と記録は、担当者ごとのロックで直列にする（同時の要求ですり抜けないように）。
+ * 処理の前に記録するので、途中で止まっても「誰が始めたか」は残る。
+ * 超えていれば何もせず { ok: false } を返し、rate.limited を構造化ログに出す。
+ */
+export async function withRateLimit<T>(
+  staff: Staff,
+  rule: RateRule,
+  run: (tx: Prisma.TransactionClient) => Promise<T>,
+  audit: (value: T) => AuditParams
+): Promise<{ ok: true; value: T } | { ok: false }> {
+  const result = await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`rate:${rule.name}:${staff.id}`}))`;
+    const used = await tx.auditLog.count({
+      where: {
+        staff_id: staff.id,
+        action: rule.action,
+        target_type: { in: rule.targetTypes },
+        created_at: { gte: new Date(Date.now() - rule.windowMs) },
+      },
+    });
+    if (used >= rule.limit(staff)) return { ok: false as const };
+    const value = await run(tx);
+    const params = audit(value);
+    await tx.auditLog.create({ data: await auditLogData({ ...params, staffId: staff.id, action: rule.action }) });
+    return { ok: true as const, value, params };
+  });
+
+  if (!result.ok) {
+    await logSecurityEvent({
+      event: "rate.limited",
+      result: "failure",
+      reason: rule.name,
+      message: "回数の制限を超えたため断りました",
+      staffId: staff.id,
+    });
+    return result;
+  }
+  await logAuditEvent({ ...result.params, staffId: staff.id, action: rule.action });
+  return { ok: true, value: result.value };
+}
+
+export const RATE_LIMIT_MESSAGE = {
+  line_broadcast: "短い間に続けて送信しています。1 分ほど待ってから、もう一度送信してください",
+  export: "書き出しの回数の上限（1 時間に 10 回）に達しました。時間をおいてから、もう一度お試しください",
+} as const;

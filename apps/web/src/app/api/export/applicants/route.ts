@@ -4,7 +4,7 @@ import { canExport, restrictedPositionType } from "@/lib/permissions";
 import { logPermissionDenied } from "@/lib/security-log";
 import { iterateApplicantsForExport } from "@/lib/analytics";
 import { csvStreamResponse } from "@/lib/csv-stream";
-import { recordAuditLog } from "@/lib/audit-log";
+import { RATE_LIMIT_MESSAGE, RATE_RULES, withRateLimit } from "@/lib/rate-limit";
 
 const APPLICANT_TYPE_LABELS: Record<string, string> = {
   new_grad: "新卒",
@@ -22,7 +22,9 @@ export async function GET() {
     return NextResponse.json({ error: "この操作を行う権限がありません" }, { status: 403 });
   }
 
-  await recordAuditLog({ staffId: staff.id, action: "export", targetType: "applicants" });
+  // 回数の制限（1 時間に 10 回）を確かめ、書き出す前に監査ログを書く
+  const started = await withRateLimit(staff, RATE_RULES.export, async () => null, () => ({ targetType: "applicants" }));
+  if (!started.ok) return NextResponse.json({ error: RATE_LIMIT_MESSAGE.export }, { status: 429 });
 
   const headers: { key: keyof ExportRow; label: string }[] = [
     { key: "last_name", label: "姓" },

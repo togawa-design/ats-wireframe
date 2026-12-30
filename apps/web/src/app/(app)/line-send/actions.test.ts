@@ -19,6 +19,7 @@ vi.mock("@/lib/line/client", () => ({
 vi.mock("@/lib/audit-log", () => ({
   recordAuditLog: vi.fn(),
 }));
+vi.mock("@/lib/rate-limit", async () => (await import("@/lib/rate-limit.mock")).rateLimitMock());
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 
 const prismaMock = prisma as unknown as DeepMockProxy<PrismaClient>;
@@ -99,9 +100,9 @@ describe("sendBulkLineMessage", () => {
       action: "line_send",
       targetType: "LineBroadcast",
       targetId: "broadcast-1",
-      afterValue: { recipient_count: 2, sent_count: 2 },
+      afterValue: { recipient_count: 2 },
     });
-    expect(result).toEqual({ successCount: 2, failureCount: 0, total: 2 });
+    expect(result).toEqual({ ok: true, successCount: 2, failureCount: 0, total: 2 });
   });
 
   it("タグ指定時はApplicantTagでの絞り込み条件を付与し、broadcastにもtag_idを記録する", async () => {
@@ -141,7 +142,7 @@ describe("sendBulkLineMessage", () => {
 
     const result = await sendBulkLineMessage(buildForm({ text: "hi" }));
 
-    expect(result).toEqual({ successCount: 0, failureCount: 1, total: 1 });
+    expect(result).toEqual({ ok: true, successCount: 0, failureCount: 1, total: 1 });
     expect(prismaMock.lineMessage.create).not.toHaveBeenCalled();
     expect(prismaMock.lineBroadcast.update).toHaveBeenCalledWith({
       where: { id: "broadcast-1" },

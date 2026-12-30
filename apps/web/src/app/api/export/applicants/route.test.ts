@@ -18,6 +18,7 @@ vi.mock("@/lib/analytics", () => ({
 vi.mock("@/lib/audit-log", () => ({
   recordAuditLog: vi.fn(),
 }));
+vi.mock("@/lib/rate-limit", async () => (await import("@/lib/rate-limit.mock")).rateLimitMock());
 
 describe("GET /api/export/applicants", () => {
   it("未ログインなら403", async () => {

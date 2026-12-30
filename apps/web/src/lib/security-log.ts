@@ -1,6 +1,7 @@
 import "server-only";
 import { createHash } from "node:crypto";
 import { headers } from "next/headers";
+import { clientIpFromForwardedFor } from "@/lib/client-ip";
 
 /**
  * 全社の監視ルール §3.2 の構造化ログ（アプリログ）を標準出力に JSON 1 行で書く。
@@ -20,6 +21,8 @@ export type SecurityEvent =
   | "auth.failed"
   // 権限拒否（permission-denied）
   | "permission.denied"
+  // 回数の制限で断った
+  | "rate.limited"
   // データのエクスポート
   | "data.exported"
   // 管理者操作（ユーザー管理）
@@ -67,7 +70,7 @@ export function hashId(id: string): string {
 async function requestContext(): Promise<{ ip?: string; requestId?: string }> {
   try {
     const h = await headers();
-    const ip = h.get("x-forwarded-for")?.split(",")[0]?.trim() || undefined;
+    const ip = h.has("x-forwarded-for") ? clientIpFromForwardedFor(h.get("x-forwarded-for")) : undefined;
     // Cloud Run は X-Cloud-Trace-Context: TRACE_ID/SPAN_ID;o=1 を付ける
     const trace = h.get("x-cloud-trace-context")?.split("/")[0];
     const requestId = h.get("x-request-id") || trace || undefined;

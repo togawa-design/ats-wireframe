@@ -600,6 +600,7 @@ model LineMessage {
 
   @@index([applicant_id, sent_at(sort: Desc)], map: "linemsg_applicant_idx")
   @@index([is_read, direction, sent_at], map: "linemsg_unread_idx")
+  @@index([broadcast_id], map: "linemsg_broadcast_idx")
 }
 
 /// FR033: LINE一斉送信の送信履歴(1回の一斉送信操作を1レコードにまとめる)。
@@ -609,8 +610,8 @@ model LineBroadcast {
   id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   template_text   String
   tag_id          String?  @db.Uuid
-  recipient_count Int      @db.SmallInt
-  sent_count      Int      @db.SmallInt
+  recipient_count Int
+  sent_count      Int
   sent_by         String   @db.Uuid
   sent_at         DateTime @default(now())
 

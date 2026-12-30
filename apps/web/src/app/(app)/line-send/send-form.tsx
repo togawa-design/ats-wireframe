@@ -3,11 +3,11 @@
 import { useActionState } from "react";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
-import { sendBulkLineMessage } from "./actions";
+import { sendBulkLineMessage, type BulkSendResult } from "./actions";
 
 type Tag = { id: string; name: string };
 
-const initialState: { successCount: number; failureCount: number; total: number } | null = null;
+const initialState: BulkSendResult | null = null;
 
 export function SendForm({ tags }: { tags: Tag[] }) {
   const [result, formAction, isPending] = useActionState(async (_: typeof initialState, formData: FormData) => {
@@ -49,7 +49,12 @@ export function SendForm({ tags }: { tags: Tag[] }) {
           {isPending ? "送信中..." : "送信"}
         </Button>
       </div>
-      {result && (
+      {result && !result.ok && (
+        <p role="alert" className="text-sm text-destructive">
+          {result.error}
+        </p>
+      )}
+      {result?.ok && (
         <p className="text-sm text-muted-foreground">
           {result.total}件中、{result.successCount}件送信しました
           {result.failureCount > 0 && `(失敗: ${result.failureCount}件)`}。

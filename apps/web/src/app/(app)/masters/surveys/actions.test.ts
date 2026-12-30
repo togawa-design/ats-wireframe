@@ -27,6 +27,7 @@ vi.mock("@/lib/line/client", () => ({
 vi.mock("@/lib/audit-log", () => ({
   recordAuditLog: vi.fn(),
 }));
+vi.mock("@/lib/rate-limit", async () => (await import("@/lib/rate-limit.mock")).rateLimitMock());
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 
 const prismaMock = prisma as unknown as DeepMockProxy<PrismaClient>;
@@ -191,7 +192,7 @@ describe("sendSurvey", () => {
 
 describe("remindSurvey", () => {
   it("未回答者だけにリマインドを送る", async () => {
-    prismaMock.survey.findUnique.mockResolvedValue({ id: "survey-1", title: "満足度調査" } as never);
+    prismaMock.survey.findUnique.mockResolvedValue({ id: "survey-1", title: "満足度調査", status: "published" } as never);
     prismaMock.surveyRecipient.findMany.mockResolvedValue([
       { id: "rec-1", applicant: { id: "applicant-1", line_user_id: "U1" } },
     ] as never);
@@ -201,7 +202,12 @@ describe("remindSurvey", () => {
     expect(prismaMock.surveyRecipient.findMany).toHaveBeenCalledWith({
       where: {
         survey_id: "survey-1",
-        applicant: { survey_responses: { none: { survey_id: "survey-1" } }, AND: [{ AND: [] }] },
+        applicant: {
+          hire_type: "new_grad",
+          line_user_id: { not: null },
+          survey_responses: { none: { survey_id: "survey-1" } },
+          AND: [{ AND: [] }],
+        },
       },
       include: { applicant: { select: { id: true, line_user_id: true } } },
     });
@@ -211,6 +217,35 @@ describe("remindSurvey", () => {
       data: { reminded_at: expect.any(Date) },
     });
     expect(result).toEqual({ ok: true, successCount: 1, failureCount: 0, total: 1 });
+    // リマインドも、送る前に監査ログ（line_send）を書く
+    expect(recordAuditLog).toHaveBeenCalledWith({
+      staffId: "staff-1",
+      action: "line_send",
+      targetType: "Survey",
+      targetId: "survey-1",
+      afterValue: { kind: "remind", recipient_count: 1 },
+    });
+  });
+
+  it("公開中でないアンケートはリマインドしない（送らず、記録もしない）", async () => {
+    prismaMock.survey.findUnique.mockResolvedValue({ id: "survey-1", title: "t", status: "draft" } as never);
+
+    const result = await remindSurvey("survey-1");
+
+    expect(result).toEqual({ ok: false, error: "公開中のアンケートだけリマインドできます" });
+    expect(sendTextMessage).not.toHaveBeenCalled();
+  });
+
+  it("回数の制限にかかったら、送らずにその旨を返す", async () => {
+    const { withRateLimit } = await import("@/lib/rate-limit");
+    vi.mocked(withRateLimit).mockResolvedValueOnce({ ok: false });
+    prismaMock.survey.findUnique.mockResolvedValue({ id: "survey-1", title: "t", status: "published" } as never);
+    prismaMock.surveyRecipient.findMany.mockResolvedValue([{ id: "rec-1", applicant: { id: "a1", line_user_id: "U1" } }] as never);
+
+    const result = await remindSurvey("survey-1");
+
+    expect(result).toEqual({ ok: false, error: "短い間に続けて送信しています" });
+    expect(sendTextMessage).not.toHaveBeenCalled();
   });
 });
 
@@ -238,7 +273,12 @@ describe("アンケートの送信・リマインドの送信先の絞り込み"
       expect.objectContaining({
         where: {
           survey_id: "survey-1",
-          applicant: { survey_responses: { none: { survey_id: "survey-1" } }, AND: [condition] },
+          applicant: {
+            hire_type: "new_grad",
+            line_user_id: { not: null },
+            survey_responses: { none: { survey_id: "survey-1" } },
+            AND: [condition],
+          },
         },
       })
     );
