@@ -28,7 +28,7 @@ export default async function LineSendPage() {
     prisma.applicant.count({
       where: { hire_type: "new_grad", line_user_id: { not: null }, AND: [accessibleApplicantWhere(staff)] },
     }),
-    getBroadcastHistory(),
+    getBroadcastHistory(staff),
   ]);
 
   return (

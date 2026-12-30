@@ -600,6 +600,7 @@ model LineMessage {
 
   @@index([applicant_id, sent_at(sort: Desc)], map: "linemsg_applicant_idx")
   @@index([is_read, direction, sent_at], map: "linemsg_unread_idx")
+  @@index([broadcast_id], map: "linemsg_broadcast_idx")
 }
 
 /// FR033: LINE一斉送信の送信履歴(1回の一斉送信操作を1レコードにまとめる)。
@@ -609,8 +610,8 @@ model LineBroadcast {
   id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   template_text   String
   tag_id          String?  @db.Uuid
-  recipient_count Int      @db.SmallInt
-  sent_count      Int      @db.SmallInt
+  recipient_count Int
+  sent_count      Int
   sent_by         String   @db.Uuid
   sent_at         DateTime @default(now())
 
@@ -645,8 +646,9 @@ model Survey {
   responses  SurveyResponse[]
 }
 
-/// アンケートの送信先台帳。送信に成功した応募者だけを記録し、
-/// responseが無い行が「未回答者」(リマインド対象)になる。
+/// アンケートの送信先台帳。送る前に行を作って送信先を確保し（同時に送っても二重に届かないように）、
+/// 送れなかった相手の行は消す。sent_at は確保した時刻。responseが無く、sent_at から 1 時間たった行が
+/// リマインドの対象になる。送信の途中で止まった相手は送信済みに見える（ADR-0003 の実装で状態を持つ）。
 model SurveyRecipient {
   id           String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   survey_id    String    @db.Uuid

@@ -405,12 +405,17 @@
             <td>ブルートフォース・クレデンシャルスタッフィング対策</td>
           </tr>
           <tr>
-            <td>LINE一斉送信 <code>POST /api/line/broadcast</code></td>
-            <td>1回/分（管理者: 3回/分）</td>
-            <td>誤操作による大量送信・LINE API コスト超過防止</td>
+            <td>LINE一斉送信・アンケートの送信とリマインド（同じ枠で数える）</td>
+            <td>1回/分/スタッフ（管理者: 3回/分）</td>
+            <td>誤操作による大量送信・LINE API コスト超過防止。送る相手が 0 件のときは回数に数えない</td>
           </tr>
           <tr>
-            <td>データエクスポート <code>GET /api/export</code></td>
+            <td>応募者への 1 対 1 の LINE 送信（応募者詳細）</td>
+            <td>30回/分/スタッフ</td>
+            <td>応募者を変えながら続けて送り、実質の一斉送信になるのを防ぐ（2026-12-30 追加）</td>
+          </tr>
+          <tr>
+            <td>データエクスポート <code>GET /api/export/*</code>（種類を問わず合わせて数える）</td>
             <td>10回/時/スタッフ</td>
             <td>大量データ持ち出しの検知・制限</td>
           </tr>
@@ -426,7 +431,7 @@
           </tr>
         </tbody>
       </table>
-      <div class="blue-box">実装: <code>upstash/ratelimit</code> + Redis（Upstash）または Next.js Middleware でのインメモリ実装。超過時は HTTP 429 を返す。</div>
+      <div class="blue-box">実装（LINE の送信・エクスポート）: 監査ログの行を数える。スタッフごとの PostgreSQL の advisory lock の中で「数える → 実行 → 監査ログを書く」を 1 つのトランザクションで行うので、同時に押しても上限を超えない。超過時はエクスポートは HTTP 429、送信は画面にメッセージを出し、構造化ログ <code>rate.limited</code> に記録する。別のサイトからのエクスポートの要求（<code>Sec-Fetch-Site: cross-site</code>）は 403 で断る。</div>
     </div>
 
   </div><!-- /t-api -->
@@ -557,7 +562,7 @@
           <tr><td><code>status_change</code></td><td>選考ステータス変更（ステージ移動・結果入力）</td><td><span class="badge badge-high">高</span></td></tr>
           <tr><td><code>offer</code></td><td>内定通知書の発行・送付</td><td><span class="badge badge-critical">最重要</span></td></tr>
           <tr><td><code>acceptance</code></td><td>内定承諾ステータスへの変更</td><td><span class="badge badge-critical">最重要</span></td></tr>
-          <tr><td><code>line_send</code></td><td>LINE一斉送信の実行</td><td><span class="badge badge-high">高</span></td></tr>
+          <tr><td><code>line_send</code></td><td>LINE の送信の実行（一斉送信・アンケートの送信とリマインド・応募者への 1 対 1 の送信）。送る前に記録する</td><td><span class="badge badge-high">高</span></td></tr>
           <tr><td><code>edit_applicant</code></td><td>学生情報（PII）の編集</td><td><span class="badge badge-high">高</span></td></tr>
           <tr><td><code>delete_applicant</code></td><td>学生データの削除・匿名化</td><td><span class="badge badge-critical">最重要</span></td></tr>
           <tr><td><code>document_export</code></td><td>内定通知書・書類PDFの生成・ダウンロード</td><td><span class="badge badge-high">高</span></td></tr>
@@ -580,8 +585,8 @@
             <td>そのIPからのアクセスを30分ブロック。adminへメール通知。</td>
           </tr>
           <tr>
-            <td>1スタッフが1時間以内に <code>export</code> を5回以上</td>
-            <td>6回目以降のエクスポートをブロック。adminへメール通知。</td>
+            <td>1スタッフが1時間以内に <code>export</code> を10回（上のレート制限の表と同じ）</td>
+            <td>11回目以降のエクスポートを断る（429）。断ったことを構造化ログ <code>rate.limited</code> に記録し、全社の監視で受ける。（2026-12-30、5回から上の表とそろえた）</td>
           </tr>
           <tr>
             <td>業務時間外の <code>export</code> or <code>delete_applicant</code>（業務時間は管理者が画面で設定する。日本時間で、設定できるのは 7:00〜22:00 の範囲。22時〜7時は常に業務時間外。2026-12-29 変更）</td>

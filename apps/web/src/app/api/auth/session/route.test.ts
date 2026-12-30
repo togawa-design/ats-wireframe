@@ -175,3 +175,26 @@ describe("DELETE /api/auth/session", () => {
     expect(cookieStoreMock.delete).toHaveBeenCalledWith("ats_session");
   });
 });
+
+describe("POST /api/auth/session の IP", () => {
+  it.each([
+    ["IPv6 とカンマ区切りは先頭", "2001:db8::1, 10.0.0.1", "2001:db8::1"],
+    ["45 文字を超える値", "x".repeat(300), "unknown"],
+    ["IP でない値", "not-an-ip", "unknown"],
+    ["見出しなし", null, "unknown"],
+  ])("%s", async (_, header, expected) => {
+    const { headers } = await import("next/headers");
+    vi.mocked(headers).mockResolvedValueOnce(
+      new Map([["user-agent", "test-agent"], ...(header ? [["x-forwarded-for", header] as [string, string]] : [])]) as never
+    );
+    vi.mocked(adminAuth.verifyIdToken).mockResolvedValue({ uid: "u1", email: "a@b.com" } as never);
+    prismaMock.staff.findUnique.mockResolvedValue({ id: "staff-1", google_id: "u1", is_active: true } as never);
+    vi.mocked(createSessionCookie).mockResolvedValue("cookie-value");
+
+    expect((await POST(makeRequest({ idToken: "t" }))).status).toBe(200);
+
+    expect(prismaMock.staffSession.create).toHaveBeenCalledWith({
+      data: { staff_id: "staff-1", ip_address: expected, user_agent: "test-agent" },
+    });
+  });
+});

@@ -1,17 +1,22 @@
 "use client";
 
-import { useActionState } from "react";
+import { useActionState, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
-import { sendBulkLineMessage } from "./actions";
+import { sendBulkLineMessage, type BulkSendResult } from "./actions";
 
 type Tag = { id: string; name: string };
 
-const initialState: { successCount: number; failureCount: number; total: number } | null = null;
+const initialState: BulkSendResult | null = null;
 
 export function SendForm({ tags }: { tags: Tag[] }) {
+  // 入力は state で持つ（断られたときに、フォームのリセットで本文が消えないように）。送れたら本文だけ空にする
+  const [tagId, setTagId] = useState("");
+  const [text, setText] = useState("");
   const [result, formAction, isPending] = useActionState(async (_: typeof initialState, formData: FormData) => {
-    return sendBulkLineMessage(formData);
+    const res = await sendBulkLineMessage(formData);
+    if (res.ok) setText("");
+    return res;
   }, initialState);
 
   return (
@@ -22,6 +27,8 @@ export function SendForm({ tags }: { tags: Tag[] }) {
           <select
             id="tag_id"
             name="tag_id"
+            value={tagId}
+            onChange={(e) => setTagId(e.target.value)}
             className="h-9 w-48 rounded-md border border-input bg-transparent px-3 text-sm"
           >
             <option value="">全員(新卒・LINE連携済み)</option>
@@ -38,6 +45,8 @@ export function SendForm({ tags }: { tags: Tag[] }) {
         <textarea
           id="text"
           name="text"
+          value={text}
+          onChange={(e) => setText(e.target.value)}
           required
           rows={4}
           placeholder="{{last_name}} {{first_name}} さん のように差し込み変数が使えます"
@@ -49,7 +58,12 @@ export function SendForm({ tags }: { tags: Tag[] }) {
           {isPending ? "送信中..." : "送信"}
         </Button>
       </div>
-      {result && (
+      {result && !result.ok && (
+        <p role="alert" className="text-sm text-destructive">
+          {result.error}
+        </p>
+      )}
+      {result?.ok && (
         <p className="text-sm text-muted-foreground">
           {result.total}件中、{result.successCount}件送信しました
           {result.failureCount > 0 && `(失敗: ${result.failureCount}件)`}。

@@ -22,6 +22,7 @@ vi.mock("@/lib/analytics", async () => {
 vi.mock("@/lib/audit-log", () => ({
   recordAuditLog: vi.fn(),
 }));
+vi.mock("@/lib/rate-limit", async () => (await import("@/lib/rate-limit.mock")).rateLimitMock());
 
 function makeRequest(query = "") {
   return new Request(`http://localhost/api/export/offers${query}`);
@@ -149,5 +150,50 @@ describe("GET /api/export/offers の中身", () => {
     expect(logSecurityEvent).toHaveBeenCalledWith(
       expect.objectContaining({ event: "data.exported", result: "failure", severity: "ERROR", reason: "export_stream_failed", targetType: "offers" })
     );
+  });
+});
+
+describe("GET /api/export/offers の回数の制限", () => {
+  it("超えたら 429 とメッセージを返し、データを読まない", async () => {
+    const { withRateLimit } = await import("@/lib/rate-limit");
+    vi.clearAllMocks();
+    vi.mocked(getCurrentStaff).mockResolvedValue({ id: "staff-1", role: "admin", position_type_access: "both" } as never);
+    vi.mocked(withRateLimit).mockResolvedValueOnce({ ok: false });
+
+    const res = await GET(makeRequest());
+
+    expect(res.status).toBe(429);
+    expect(await res.json()).toEqual({ error: "書き出しの回数の上限に達しました" });
+    expect(iterateOfferAndAcceptanceSelections).not.toHaveBeenCalled();
+    expect(recordAuditLog).not.toHaveBeenCalled();
+  });
+});
+
+describe("GET /api/export/offers の別サイトからの要求", () => {
+  const get = (site?: string) => {
+    const init = site ? { headers: { "sec-fetch-site": site } } : {};
+    return GET(new Request("http://localhost/api/export/offers", init));
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(getCurrentStaff).mockResolvedValue({ id: "staff-1", role: "admin", position_type_access: "both" } as never);
+    vi.mocked(iterateOfferAndAcceptanceSelections).mockImplementation(async function* () {});
+  });
+
+  it("cross-site は 403。回数を使わず、記録せず、データを読まない", async () => {
+    const { withRateLimit } = await import("@/lib/rate-limit");
+
+    const res = await get("cross-site");
+
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ error: "この画面から書き出してください" });
+    expect(withRateLimit).not.toHaveBeenCalled();
+    expect(recordAuditLog).not.toHaveBeenCalled();
+    expect(iterateOfferAndAcceptanceSelections).not.toHaveBeenCalled();
+  });
+
+  it.each(["same-origin", "same-site", "none", undefined])("Sec-Fetch-Site が %s なら書き出す", async (site) => {
+    expect((await get(site)).status).toBe(200);
   });
 });

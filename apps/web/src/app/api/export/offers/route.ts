@@ -4,7 +4,8 @@ import { canExport, restrictedPositionType } from "@/lib/permissions";
 import { logPermissionDenied } from "@/lib/security-log";
 import { iterateOfferAndAcceptanceSelections, parseFromDate, parseToDate } from "@/lib/analytics";
 import { csvStreamResponse } from "@/lib/csv-stream";
-import { recordAuditLog } from "@/lib/audit-log";
+import { RATE_LIMIT_MESSAGE, RATE_RULES, withRateLimit } from "@/lib/rate-limit";
+import { isCrossSiteRequest } from "@/lib/cross-site";
 
 /** FR052: 内定者・承諾者一覧CSV。FR103: ?from=&to=(YYYY-MM-DD)で集計期間を指定できる。 */
 export async function GET(request: Request) {
@@ -15,7 +16,11 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: "この操作を行う権限がありません" }, { status: 403 });
   }
 
-  await recordAuditLog({ staffId: staff.id, action: "export", targetType: "offers" });
+  // 別のサイトからの移動では書き出さない（回数の枠を減らされない・本人の名前で記録されない）
+  if (isCrossSiteRequest(request)) return NextResponse.json({ error: "この画面から書き出してください" }, { status: 403 });
+  // 回数の制限（1 時間に 10 回）を確かめ、書き出す前に監査ログを書く
+  const started = await withRateLimit(staff, RATE_RULES.export, async () => null, () => ({ targetType: "offers" }));
+  if (!started.ok) return NextResponse.json({ error: RATE_LIMIT_MESSAGE.export }, { status: 429 });
 
   const { searchParams } = new URL(request.url);
   // 1,000 件ずつ読んで書き出す（全件を一度にメモリへ載せない）
