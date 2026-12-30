@@ -372,13 +372,26 @@ async function main() {
         where: { survey_id: survey.id, applicant: { line_user_id: lineId(i) } },
         data: { reminded_at: new Date(Date.now() - minutes * 60_000) },
       });
+    // 案内は 2 時間前に送った扱いにし、4 人目だけ 30 分前（案内から 1 時間たっていないので対象外）
+    await prisma.surveyRecipient.updateMany({
+      where: { survey_id: survey.id },
+      data: { sent_at: new Date(Date.now() - 120 * 60_000) },
+    });
+    await prisma.surveyRecipient.updateMany({
+      where: { survey_id: survey.id, applicant: { line_user_id: lineId(4) } },
+      data: { sent_at: new Date(Date.now() - 30 * 60_000) },
+    });
     await remindedAt(1, 59);
     await remindedAt(2, 61);
     sent.length = 0;
     failing = new Set([lineId(3)]);
     const remind = await summary(await together(() => remindSurvey(survey.id)));
     const remindAudits = await audits("remind");
-    const skipped = { recent: !sent.includes(lineId(1)), old: sent.includes(lineId(2)) };
+    const skipped = {
+      recent: !sent.includes(lineId(1)),
+      old: sent.includes(lineId(2)),
+      sentRecently: !sent.includes(lineId(4)),
+    };
     // 失敗した相手は reminded_at が元に戻るので、すぐの再実行でその相手にだけ送られる
     failing = new Set();
     sent.length = 0;

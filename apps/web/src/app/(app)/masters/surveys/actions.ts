@@ -179,9 +179,16 @@ export async function sendSurvey(surveyId: string, formData: FormData): Promise<
         skipDuplicates: true,
         select: { applicant_id: true },
       }),
-    (claimed) => ({ targetType: "Survey", targetId: surveyId, afterValue: { kind: "send", recipient_count: claimed.length } })
+    // 確保できた相手が 0 件なら、記録せず回数も使わない
+    (claimed) =>
+      claimed.length === 0
+        ? null
+        : { targetType: "Survey", targetId: surveyId, afterValue: { kind: "send", recipient_count: claimed.length } }
   );
   if (!started.ok) return { ok: false, error: RATE_LIMIT_MESSAGE.line_broadcast };
+  if (started.value.length === 0) {
+    return { ok: false, error: "送信できる相手がいません（対象の全員に送信済みか、ほかの送信が進んでいます）" };
+  }
   const claimed = new Set(started.value.map((r) => r.applicant_id));
   const targets = recipients.filter((r) => claimed.has(r.id));
 
@@ -252,14 +259,23 @@ export async function remindSurvey(surveyId: string): Promise<SurveySendResult> 
       tx.surveyRecipient.updateManyAndReturn({
         where: {
           id: { in: unresponded.map((r) => r.id) },
+          // 案内を送ってから（送信中の確保を含む）1 時間たっていない相手は除く。
+          // 数万件の送信の途中でリマインドを押しても、案内より先にリマインドが届かないように
+          sent_at: { lt: new Date(Date.now() - REMIND_INTERVAL_MS) },
           OR: [{ reminded_at: null }, { reminded_at: { lt: new Date(Date.now() - REMIND_INTERVAL_MS) } }],
         },
         data: { reminded_at: claimedAt },
         select: { id: true },
       }),
-    (claimed) => ({ targetType: "Survey", targetId: surveyId, afterValue: { kind: "remind", recipient_count: claimed.length } })
+    (claimed) =>
+      claimed.length === 0
+        ? null
+        : { targetType: "Survey", targetId: surveyId, afterValue: { kind: "remind", recipient_count: claimed.length } }
   );
   if (!started.ok) return { ok: false, error: RATE_LIMIT_MESSAGE.line_broadcast };
+  if (started.value.length === 0) {
+    return { ok: false, error: "リマインドできる相手がいません（案内やリマインドを送ってから 1 時間たっていない相手は除きます）" };
+  }
   const targets = started.value;
 
   const text = `【リマインド】アンケート「${survey.title}」にまだご回答いただいていません。\n${liffUrl}`;

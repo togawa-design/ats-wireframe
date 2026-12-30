@@ -64,7 +64,8 @@ export async function withRateLimit<T>(
   staff: Staff,
   rule: RateRule,
   run: (tx: Prisma.TransactionClient) => Promise<T>,
-  audit: (value: T) => AuditParams
+  /** 監査ログの内容。null を返すと何も書かない（回数も使わない。送る相手が 0 件のときなど） */
+  audit: (value: T) => AuditParams | null
 ): Promise<{ ok: true; value: T } | { ok: false }> {
   const result = await prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`rate:${rule.name}:${staff.id}`}))`;
@@ -79,7 +80,7 @@ export async function withRateLimit<T>(
     if (used >= rule.limit(staff)) return { ok: false as const };
     const value = await run(tx);
     const params = audit(value);
-    await tx.auditLog.create({ data: await auditLogData({ ...params, staffId: staff.id, action: rule.action }) });
+    if (params) await tx.auditLog.create({ data: await auditLogData({ ...params, staffId: staff.id, action: rule.action }) });
     return { ok: true as const, value, params };
   }, { maxWait: 10_000, timeout: TX_TIMEOUT_MS });
 
@@ -93,7 +94,7 @@ export async function withRateLimit<T>(
     });
     return result;
   }
-  await logAuditEvent({ ...result.params, staffId: staff.id, action: rule.action });
+  if (result.params) await logAuditEvent({ ...result.params, staffId: staff.id, action: rule.action });
   return { ok: true, value: result.value };
 }
 

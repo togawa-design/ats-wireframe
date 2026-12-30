@@ -91,6 +91,17 @@ describe("withRateLimit", () => {
     );
   });
 
+  it("audit が null なら、監査ログを書かず（回数を使わず）値だけ返す", async () => {
+    prismaMock.auditLog.count.mockResolvedValue(0);
+
+    const result = await withRateLimit(admin, RATE_RULES.lineBroadcast, async () => [], () => null);
+
+    expect(result).toEqual({ ok: true, value: [] });
+    expect(prismaMock.auditLog.create).not.toHaveBeenCalled();
+    expect(logAuditEvent).not.toHaveBeenCalled();
+    expect(logSecurityEvent).not.toHaveBeenCalled();
+  });
+
   it("run が失敗したら、監査ログも構造化ログも出さずに例外を返す", async () => {
     prismaMock.auditLog.count.mockResolvedValue(0);
 

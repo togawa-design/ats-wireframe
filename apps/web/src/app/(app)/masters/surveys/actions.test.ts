@@ -396,6 +396,8 @@ describe("送信先の確保と、リマインドの間隔", () => {
     expect(prismaMock.surveyRecipient.updateManyAndReturn).toHaveBeenCalledWith({
       where: {
         id: { in: ["r1", "r2"] },
+        // 案内（確保）から 1 時間たっていない相手も除く
+        sent_at: { lt: new Date(now - 60 * 60_000) },
         OR: [{ reminded_at: null }, { reminded_at: { lt: new Date(now - 60 * 60_000) } }],
       },
       data: { reminded_at: expect.any(Date) },
@@ -404,6 +406,25 @@ describe("送信先の確保と、リマインドの間隔", () => {
     expect(vi.mocked(sendTextMessage).mock.calls.map((c) => c[0])).toEqual(["U2"]);
     expect(result).toEqual({ ok: true, successCount: 1, failureCount: 0, total: 1 });
     vi.mocked(Date.now).mockRestore();
+  });
+
+  it.each([
+    ["送信", "send", "送信できる相手がいません"],
+    ["リマインド", "remind", "リマインドできる相手がいません"],
+  ])("%sで確保できた相手が 0 件なら、送らず・記録せず（回数を使わず）理由を返す", async (_, kind, message) => {
+    prismaMock.applicant.findMany.mockResolvedValue([{ id: "a1", line_user_id: "U1" }] as never);
+    prismaMock.surveyRecipient.createManyAndReturn.mockResolvedValue([] as never);
+    prismaMock.surveyRecipient.findMany.mockResolvedValue([
+      { id: "r1", reminded_at: null, applicant: { id: "a1", line_user_id: "U1" } },
+    ] as never);
+    prismaMock.surveyRecipient.updateManyAndReturn.mockResolvedValue([] as never);
+
+    const result = kind === "send" ? await sendSurvey("survey-1", new FormData()) : await remindSurvey("survey-1");
+
+    expect(result).toEqual({ ok: false, error: expect.stringContaining(message) });
+    expect(sendTextMessage).not.toHaveBeenCalled();
+    expect(recordAuditLog).not.toHaveBeenCalled();
+    expect(logSecurityEvent).not.toHaveBeenCalled();
   });
 
   it("リマインドを送れなかった相手は reminded_at を元に戻す（すぐ再実行できる）。送れた相手は戻さない", async () => {

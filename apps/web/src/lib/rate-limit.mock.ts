@@ -17,10 +17,11 @@ export async function rateLimitMock() {
         staff: { id: string },
         rule: { action: string },
         run: (tx: unknown) => Promise<unknown>,
-        audit: (value: unknown) => Record<string, unknown>
+        audit: (value: unknown) => Record<string, unknown> | null
       ) => {
         const value = await run(prisma);
-        await recordAuditLog({ staffId: staff.id, action: rule.action, ...audit(value) } as never);
+        const params = audit(value);
+        if (params) await recordAuditLog({ staffId: staff.id, action: rule.action, ...params } as never);
         return { ok: true, value };
       }
     ),
