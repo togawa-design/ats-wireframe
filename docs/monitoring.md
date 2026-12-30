@@ -18,6 +18,6 @@
 
 - アラート: Cloud Run の 5xx の急増、Cloud Run の呼び出しの急増
 - 依存パッケージ: Dependabot（バージョン更新・アラート・セキュリティアップデート）、secret scanning・push protection
-- 構造化ログ: `apps/web` の認証の失敗・権限の拒否・管理者の操作・エクスポート・応募者の削除、`apps/rpa-worker` の監視の実行結果
+- 構造化ログ: `apps/web` の認証の失敗・権限の拒否・管理者の操作・エクスポート・応募者の削除・裏で動かす処理（ジョブ）、`apps/rpa-worker` の監視の実行結果
 - 監査ログ: `apps/web` のアプリ内の監査ログ
 - バックアップ: Cloud SQL の自動バックアップと PITR

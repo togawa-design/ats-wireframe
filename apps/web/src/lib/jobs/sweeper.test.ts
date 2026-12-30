@@ -146,11 +146,23 @@ describe("runSweep のファイルの後片付け", () => {
 
     expect(db.backgroundJob.findMany.mock.calls[1][0]).toMatchObject({
       where: { file_path: { not: null }, OR: [{ expires_at: { lt: now } }, { status: { in: ["failed", "cancelled"] } }] },
+      orderBy: { updated_at: "asc" },
       take: 100,
     });
     expect(deleteExportCsv).toHaveBeenCalledWith("exports/job-9.csv");
     expect(db.backgroundJob.updateMany).toHaveBeenCalledWith({ where: { id: "job-9", file_path: "exports/job-9.csv" }, data: { file_path: null } });
     expect(events().at(-1)).toMatchObject({ event: "job.sweeper_ran", total: 1 });
+  });
+
+  it("応募者の削除があれば、その時刻より前に作り始めた完了済みのファイルも対象にする", async () => {
+    const deletedAt = new Date("2026-12-31T08:00:00Z");
+    db.auditLog.findFirst.mockResolvedValue({ created_at: deletedAt } as never);
+    setup([], []);
+
+    await runSweep(now);
+
+    expect(db.auditLog.findFirst.mock.calls[0][0]).toMatchObject({ where: { action: "delete_applicant" }, orderBy: { created_at: "desc" } });
+    expect(db.backgroundJob.findMany.mock.calls[1][0]!.where!.OR).toContainEqual({ status: "completed", started_at: { lte: deletedAt } });
   });
 
   it("1 件消せなくても次へ進み、消せなかった分のパスは残して ERROR を出す", async () => {
@@ -177,7 +189,12 @@ describe("purgeExportFiles", () => {
 
     await expect(purgeExportFiles()).resolves.toBe(2);
 
-    expect(db.backgroundJob.findMany.mock.calls[0][0]).toMatchObject({ where: { file_path: { not: null }, status: { not: "running" } } });
+    // 画面の操作の中で動くので件数に上限を付ける（残りは掃除役が消す）
+    expect(db.backgroundJob.findMany.mock.calls[0][0]).toMatchObject({
+      where: { file_path: { not: null }, status: { not: "running" } },
+      orderBy: { updated_at: "asc" },
+      take: 100,
+    });
     expect(cleared()).toEqual(files);
   });
 

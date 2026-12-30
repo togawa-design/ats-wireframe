@@ -2237,7 +2237,7 @@
             <tr>
               <td>対象期間</td>
               <td><span class="badge badge-rec">推奨</span></td>
-              <td>未指定の場合は全件対象。最大エクスポート件数：50,000件</td>
+              <td>未指定の場合は全件対象。件数の上限は設けない。50,000件（設定で変えられる）を超えるときは、その場ではなく裏で作る（ADR-0003。下の「⑤ 書き出しの状況」）</td>
             </tr>
           </tbody>
         </table>
@@ -2254,9 +2254,9 @@
           <tbody>
             <tr>
               <td><span class="btn-pill btn-primary">CSVダウンロード</span></td>
-              <td>選択した種別・フィルタ条件でCSVを生成しダウンロード</td>
-              <td><span class="api-pill">GET /api/analytics/export?type=...</span></td>
-              <td>ファイル名：<code>ats_export_YYYYMMDD.csv</code>。文字コード：UTF-8 BOM付き（Excel対応）</td>
+              <td>50,000件以下：その場でCSVを生成しダウンロード。50,000件超：書き出しのジョブを作り、その進み具合の画面（<code>/jobs/[id]</code>）へ移る</td>
+              <td><span class="api-pill">POST /api/export/applicants</span> <span class="api-pill">POST /api/export/offers</span></td>
+              <td>POST だけ（操作のIDを付け、二重押しで2つ作らない）。押してから数秒は押せない。文字コード：UTF-8 BOM付き（Excel対応）。書き出しの回数の上限（1時間に10回、ダウンロードも数える）を超えたら分析の画面に戻り理由を出す</td>
             </tr>
           </tbody>
         </table>
@@ -2278,14 +2278,51 @@
             </tr>
             <tr>
               <td>50,000件超過</td>
-              <td>ボタン付近</td>
-              <td><span class="err-msg">データが上限（50,000件）を超えています。期間や条件を絞り込んでください。</span></td>
+              <td>—（エラーにしない）</td>
+              <td>裏で作るジョブにして、進み具合の画面へ移る（⑤）</td>
+            </tr>
+            <tr>
+              <td>書き出しの回数の上限</td>
+              <td>画面上部の通知</td>
+              <td><span class="err-msg">書き出しの回数の上限（1 時間に 10 回。ダウンロードも数えます）に達しました。</span></td>
             </tr>
             <tr>
               <td>CSV生成失敗（サーバーエラー）</td>
               <td>画面上部バナー</td>
               <td><span class="err-msg">CSVの生成に失敗しました。時間をおいて再試行してください。</span></td>
             </tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="section">
+        <div class="spec-header">
+          <div class="spec-icon spec-icon-blue">⏳</div>
+          <div class="spec-title">⑤ 書き出しの状況（件数の多い書き出し・ADR-0003）</div>
+        </div>
+        <div class="info-box" style="margin-bottom:12px;">ルートは <code>/jobs</code>（一覧）と <code>/jobs/[id]</code>（1 件の進み具合）。サイドバーの「書類・データ」に「書き出しの状況」（管理者・採用担当）。<b>作成した本人だけ</b>が見られ、他の人のジョブは「見つからない」と同じ表示にする。ファイルは作成から <b>24 時間</b>で消える。</div>
+        <table>
+          <thead>
+            <tr><th class="col-field">項目</th><th>仕様</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>一覧（/jobs）</td><td>自分のジョブを新しい順に 50 件ずつ（ページ送り）。種類・状態・作成日時。書き出しの権限がない人には説明を出す。0 件なら分析の画面への案内</td></tr>
+            <tr><td>状態の言葉</td><td>順番待ち／作成中／完了／失敗／取り消し。完了でも、期限を過ぎたら「期限切れ」、作成後に応募者の削除があったら「ファイル削除済み」と出す</td></tr>
+            <tr><td>読み直し</td><td>順番待ち・作成中の間は 4 秒ごとに読み直す（一覧と進み具合の画面）。件数の進み具合は出さない（書き出しは 1 回で作るため）</td></tr>
+            <tr><td>ダウンロード</td><td>完了・期限内・作成後に応募者の削除がない・今も書き出しの権限と同じ見てよい範囲を持つ、のときだけ。<span class="api-pill">GET /api/files/exports/[id]</span>（署名付き URL は使わない）。書き出しの回数に数える</td></tr>
+            <tr><td>失敗のとき</td><td>理由を出し、分析の画面へ戻る案内を出す</td></tr>
+          </tbody>
+        </table>
+        <table style="margin-top:12px;">
+          <thead>
+            <tr><th class="col-field">ダウンロードできない理由</th><th>メッセージ（進み具合の画面の上部）</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>書き出しの権限が外れた</td><td><span class="err-msg">あなたの書き出しの権限が外れたため、ダウンロードできません。</span></td></tr>
+            <tr><td>見てよい範囲が変わった</td><td><span class="err-msg">あなたの見てよい範囲が変わったため、このファイルは開けません。もう一度書き出してください。</span></td></tr>
+            <tr><td>作成中</td><td><span class="err-msg">まだ作成が終わっていません。終わるとダウンロードできます。</span></td></tr>
+            <tr><td>期限切れ</td><td><span class="err-msg">保存期間が過ぎたため、ファイルは消えました。もう一度書き出してください。</span></td></tr>
+            <tr><td>作成後に応募者の削除があった</td><td><span class="err-msg">作成した後に応募者の削除があったため、このファイルは開けません。もう一度書き出してください。</span></td></tr>
+            <tr><td>書き出しの回数の上限</td><td><span class="err-msg">書き出しの回数の上限（1 時間に 10 回。ダウンロードも数えます）に達しました。時間をおいてから、もう一度ダウンロードしてください。</span></td></tr>
           </tbody>
         </table>
       </div>

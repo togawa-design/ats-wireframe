@@ -43,8 +43,11 @@ const updateWith = (status: string) => updates().find((u) => u.data.status === s
 const token = () => updates()[0].data.lease_token as string;
 /** 作り始めと作り終わりに読む「応募者の削除」の監査ログを、回ごとに並べる */
 const deletionsPerRound = (...rounds: [string[], string[]][]) => {
-  for (const [before, after] of rounds)
-    for (const ids of [before, after]) db.auditLog.findMany.mockResolvedValueOnce(ids.map((id) => ({ id })) as never);
+  for (const [before, after] of rounds) {
+    db.auditLog.findMany.mockResolvedValueOnce(before.map((id) => ({ id })) as never);
+    const added = after.find((id) => !before.includes(id));
+    db.auditLog.findFirst.mockResolvedValueOnce((added ? { id: added } : null) as never);
+  }
 };
 const roundUpdates = () => updates().filter((u) => u.data.file_path === PATH && !u.data.status);
 const events = () => vi.mocked(logSecurityEvent).mock.calls.map(([e]) => e);
@@ -56,6 +59,7 @@ beforeEach(() => {
   db.backgroundJob.updateMany.mockResolvedValue({ count: 1 });
   db.staff.findUnique.mockResolvedValue(creator() as never);
   db.auditLog.findMany.mockResolvedValue([]);
+  db.auditLog.findFirst.mockResolvedValue(null);
   vi.mocked(exportDefinitionForJobType).mockReturnValue(definition);
   vi.mocked(writeExportCsv).mockResolvedValue(3);
   vi.mocked(deleteExportCsv).mockResolvedValue(undefined);
@@ -193,10 +197,10 @@ describe("runJobStep の作成中の応募者の削除", () => {
 
     expect(writeExportCsv).toHaveBeenCalledTimes(1);
     const roundStart = roundUpdates()[0].data.started_at as Date;
-    expect(db.auditLog.findMany.mock.calls[0][0]!.where).toEqual({
-      action: "delete_applicant",
-      created_at: { gte: new Date(roundStart.getTime() - DELETION_CLOCK_MARGIN_MS) },
-    });
+    const since = { action: "delete_applicant", created_at: { gte: new Date(roundStart.getTime() - DELETION_CLOCK_MARGIN_MS) } };
+    expect(db.auditLog.findMany.mock.calls[0][0]).toMatchObject({ where: since, take: 1000 });
+    // 作り終わりは件数を読まず、作り始めに見えていなかった削除が 1 件でもあるかだけを見る
+    expect(db.auditLog.findFirst.mock.calls[0][0]!.where).toEqual({ ...since, id: { notIn: [] } });
   });
 
   it("作り始めに見えていた削除だけなら、作り直さない", async () => {
@@ -271,12 +275,14 @@ describe("runJobStep の失敗の回数", () => {
     expect(events()).toContainEqual(expect.objectContaining({ reason: "export_file_cleanup_failed", severity: "ERROR" }));
   });
 
-  it("保存先の設定がなければ、再試行せず failed（not_configured）。消すのに失敗しても例外にしない", async () => {
+  it("保存先の設定がなければ、再試行せず failed（not_configured）。ファイルは書けていないのでパスを残さず、消しにも行かない", async () => {
     vi.mocked(writeExportCsv).mockRejectedValue(new ExportStorageNotConfigured());
     vi.mocked(deleteExportCsv).mockRejectedValue(new ExportStorageNotConfigured());
 
     await expect(runJobStep(JOB_ID, 0)).resolves.toBe("skipped");
 
-    expect(updateWith("failed")!.data.pause_reason).toBe("not_configured");
+    expect(updateWith("failed")!.data).toMatchObject({ pause_reason: "not_configured", file_path: null });
+    expect(deleteExportCsv).not.toHaveBeenCalled();
+    expect(events()).not.toContainEqual(expect.objectContaining({ reason: "export_file_cleanup_failed" }));
   });
 });

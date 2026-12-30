@@ -14,7 +14,8 @@ export type SweepResult = { resumed: number; failed: number; filesDeleted: numbe
 /**
  * 掃除役（ADR-0003。Cloud Scheduler から 5 分ごとの目安で呼ばれる）。
  * 1. 止まっているジョブ（占有が切れたまま・キューに積めなかったまま STALL_MS たった）を積み直す。回数の上限を超えたら failed
- * 2. 期限を過ぎた書き出しのファイルを消す（ダウンロードは期限の時点で拒否しているので、ここは後片付け）
+ * 2. 期限を過ぎた書き出しのファイル、失敗・取り消しで残ったファイル、作り始めた後に応募者が消されたファイルを消す
+ *    （ダウンロードはどれも拒否しているので、ここは後片付け）
  */
 export async function runSweep(now = new Date()): Promise<SweepResult> {
   const result: SweepResult = { resumed: 0, failed: 0, filesDeleted: 0 };
@@ -87,13 +88,25 @@ export async function runSweep(now = new Date()): Promise<SweepResult> {
     }
   }
 
-  // 期限を過ぎたファイルと、失敗・取り消しで消し残したファイル。1 件ずつ消し、失敗は記録して次へ進む
+  // 期限を過ぎたファイル、失敗・取り消しで消し残したファイル、作り始めた後に応募者が消されたファイル
+  // （応募者の削除のときの purgeExportFiles の取りこぼしと、件数の上限を超えた残り）。
+  // 1 件ずつ消し、失敗は記録して次へ進む。消せない行が続いても他が後回しにならないよう、古い順に読む
+  const latestDeletion = await prisma.auditLog.findFirst({
+    where: { action: "delete_applicant" },
+    orderBy: { created_at: "desc" },
+    select: { created_at: true },
+  });
   const leftovers = await prisma.backgroundJob.findMany({
     where: {
       file_path: { not: null },
-      OR: [{ expires_at: { lt: now } }, { status: { in: ["failed", "cancelled"] } }],
+      OR: [
+        { expires_at: { lt: now } },
+        { status: { in: ["failed", "cancelled"] } },
+        ...(latestDeletion ? [{ status: "completed" as const, started_at: { lte: latestDeletion.created_at } }] : []),
+      ],
     },
     select: { id: true, type: true, created_by: true, file_path: true },
+    orderBy: { updated_at: "asc" },
     take: BATCH,
   });
   for (const job of leftovers) {
@@ -112,7 +125,9 @@ export async function runSweep(now = new Date()): Promise<SweepResult> {
 }
 
 /**
- * 残っている書き出しのファイルをすべて消す（応募者を削除したとき。ADR-0003）。
+ * 残っている書き出しのファイルを消す（応募者を削除したとき。ADR-0003）。
+ * 画面の操作の中で動くので 1 回の件数に上限を付ける。上限を超えた分と、作り終える直前の削除で
+ * 残った分は、掃除役が「作り始めた後に削除があったファイル」として消す（ダウンロードはどちらも拒否する）。
  * 作成中のジョブは、作り終えたときに削除を確かめて作り直す（runner）。
  * 失敗したら例外（呼び出し側で ERROR のログを出す）。
  */
@@ -122,6 +137,8 @@ export async function purgeExportFiles(): Promise<number> {
   const jobs = await prisma.backgroundJob.findMany({
     where: { file_path: { not: null }, status: { not: "running" } },
     select: { id: true, file_path: true },
+    orderBy: { updated_at: "asc" },
+    take: BATCH,
   });
   const results = await Promise.allSettled(jobs.map((job) => deleteExportCsv(job.file_path!)));
   const deleted = jobs.filter((_, i) => results[i].status === "fulfilled");

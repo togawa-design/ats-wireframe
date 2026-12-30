@@ -92,8 +92,7 @@ async function runExportStep(job: BackgroundJob, token: string): Promise<StepRes
     const total = await writeExportCsv(path, definition.headers, definition.rows(scope, job.params as ExportParams));
     // 作っている間に応募者が消されたら、消した人の情報が残らないように作り直す（ADR-0003）。
     // 監査ログの時刻はアプリの時計なので、少し前からの削除で、作り始めに見えていなかったものも数える
-    const seenAfter = await recentDeletionIds(roundStart);
-    if (seenAfter.some((id) => !seenBefore.includes(id))) continue;
+    if (await hasNewDeletion(roundStart, seenBefore)) continue;
 
     const finishedAt = new Date();
     const done = await prisma.backgroundJob.updateMany({
@@ -126,20 +125,43 @@ async function runExportStep(job: BackgroundJob, token: string): Promise<StepRes
   return failJob(job, token, "applicant_deleted_during_export");
 }
 
-/** 作り始めの少し前から後の、応募者の削除の監査ログの ID（索引 audit_action_created_idx を使う） */
+/** 時計のずれの分を含めた、作り始めの少し前からの削除を探す条件（索引 audit_action_created_idx を使う） */
+const deletionsSince = (roundStart: Date) => ({
+  action: "delete_applicant" as const,
+  created_at: { gte: new Date(roundStart.getTime() - DELETION_CLOCK_MARGIN_MS) },
+});
+
+/** 数分の間の削除の件数の上限。超えた分は「新しい削除」に見えて作り直す側に倒れる（安全側） */
+const SEEN_DELETIONS_LIMIT = 1000;
+
+/** 作り始めの少し前から後の、応募者の削除の監査ログの ID */
 async function recentDeletionIds(roundStart: Date): Promise<string[]> {
   const rows = await prisma.auditLog.findMany({
-    where: { action: "delete_applicant", created_at: { gte: new Date(roundStart.getTime() - DELETION_CLOCK_MARGIN_MS) } },
+    where: deletionsSince(roundStart),
     select: { id: true },
+    orderBy: { created_at: "desc" },
+    take: SEEN_DELETIONS_LIMIT,
   });
   return rows.map((r) => r.id);
+}
+
+/** 作り始めに見えていなかった削除が 1 件でもあるか */
+async function hasNewDeletion(roundStart: Date, seenBefore: string[]): Promise<boolean> {
+  const found = await prisma.auditLog.findFirst({
+    where: { ...deletionsSince(roundStart), id: { notIn: seenBefore } },
+    select: { id: true },
+  });
+  return found !== null;
 }
 
 /**
  * ジョブを失敗で終える。ファイルは消し、消せたときだけ file_path を NULL にする
  * （消せなければ file_path を残し、掃除役が消し直す。個人情報のファイルを行き場なく残さない）。
+ * 保存先の設定がない（not_configured）ときはファイルを書けていないので、パスを残さない
+ * （残すと、掃除役が消せないファイルを 5 分ごとに消そうとして ERROR を出し続ける）。
  */
 async function failJob(job: BackgroundJob, token: string, reason: JobFailureReason): Promise<StepResult> {
+  const fileMayExist = reason !== "not_configured";
   const path = exportObjectPath(job.id);
   const updated = await prisma.backgroundJob.updateMany({
     where: { id: job.id, lease_token: token },
@@ -147,14 +169,14 @@ async function failJob(job: BackgroundJob, token: string, reason: JobFailureReas
       status: "failed",
       pause_reason: reason,
       finished_at: new Date(),
-      file_path: path,
+      file_path: fileMayExist ? path : null,
       next_seq: { increment: 1 },
       lease_token: null,
       lease_until: null,
     },
   });
   if (updated.count > 0) {
-    await removeExportFile(job, path);
+    if (fileMayExist) await removeExportFile(job, path);
     await logJobFailed(job, reason);
   }
   return "skipped";
