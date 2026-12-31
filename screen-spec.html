@@ -2719,7 +2719,7 @@
           <tbody>
             <tr><td>タイトル（必須）・説明</td><td>未入力: <span class="err-msg">タイトルを入力してください</span></td></tr>
             <tr><td>質問（1 つ以上）</td><td>「質問を追加」「この質問を削除」で増減。内容と回答形式（自由記述 / 単一選択 / 複数選択）。選択式は選択肢を 2 つ以上。足りないときは「質問 n の内容を入力してください」「質問 n の選択肢を2つ以上入力してください」など</td></tr>
-            <tr><td>作成</td><td>下書き（draft）で作る</td></tr>
+            <tr><td>下書きとして作成</td><td>下書き（draft）で作る</td></tr>
           </tbody>
         </table>
       </div>
@@ -2737,7 +2737,7 @@
             <tr><td>選択式の集計</td><td><span class="db-ref">SurveyResponse.answers</span></td><td>質問・選択肢ごとの件数を DB で数える（回答を全件読まない）</td></tr>
             <tr><td>自由記述の回答</td><td><span class="db-ref">SurveyResponse.answers</span></td><td>新しい回答から 50 名分ずつ（ページ送り）。回答なし: 「まだ回答がありません」</td></tr>
             <tr><td>未回答（管理者・採用担当者）</td><td><span class="db-ref">SurveyRecipient</span>（status = sent、回答なし）</td><td>人数と、名前は 50 名まで（残りは「ほか n 名」）。1 名以上いるときにリマインドのボタンを出す</td></tr>
-            <tr><td>動いているジョブの案内（管理者・採用担当者）</td><td><span class="db-ref">BackgroundJob</span>（survey_send / survey_remind、順番待ち・送信中・一時停止）</td><td>「アンケートの送信が動いています。終わるか取り消すまで、削除と下書きに戻す操作はできません。」と「進み具合を見る」（/jobs/[id]）。見られないジョブはリンクの代わりに「ほかの担当者の送信です」</td></tr>
+            <tr><td>動いているジョブの案内（管理者・採用担当者）</td><td><span class="db-ref">BackgroundJob</span>（survey_send / survey_remind、順番待ち・送信中・一時停止）</td><td>「〈アンケートの送信／アンケートのリマインド〉が動いています（一時停止中は「一時停止しています」）。終わるか取り消すまで、削除と下書きに戻す操作はできません。」と「進み具合を見る」（/jobs/[id]）。見られないジョブはリンクの代わりに「ほかの担当者の送信です」</td></tr>
           </tbody>
         </table>
       </div>
@@ -2753,7 +2753,7 @@
             <tr><td><span class="btn-pill btn-danger">削除</span></td><td>確認ダイアログの後に削除。ジョブが動いている間はボタンを出さない（古い画面から押されたら削除せず、画面を読み直して案内を出す）</td></tr>
           </tbody>
         </table>
-        <div class="warn-box">送信・リマインドで断るとき: 同じアンケートの同じ種類のジョブが動いている（<span class="err-msg">このアンケートの送信が、まだ終わっていません</span>＋「進み具合を見る」）、送る相手がいない、回数の制限（一斉送信と同じ枠。security.html）、LIFF の ID が未設定、公開していない。</div>
+        <div class="warn-box">送信・リマインドで断るとき: 同じアンケートの同じ種類のジョブが動いている（<span class="err-msg">このアンケートの〈送信／リマインド〉が、まだ終わっていません</span>＋「進み具合を見る」。見られないほかの担当者のジョブなら、リンクの代わりに <span class="err-msg">ほかの担当者のこのアンケートの〈送信／リマインド〉が、まだ終わっていません。終わるまで待つか、管理者に確認してください</span>）、送る相手がいない、回数の制限（一斉送信と同じ枠。security.html）、LIFF の ID が未設定、公開していない。</div>
       </div>
     </div><!-- /ssv-detail -->
 
