@@ -49,3 +49,6 @@ firebase-debug.log
 next-env.d.ts
 
 /src/generated/prisma
+
+# Vitest の結果の出力（手元の絶対パスを含む）
+/.vitest/
