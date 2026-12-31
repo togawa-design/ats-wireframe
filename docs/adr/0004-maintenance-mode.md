@@ -120,10 +120,11 @@ Firestore は、使うためだけにデータベースを 1 つ足すことに�
 | `POST` `/api/webhooks/line`、`/api/jobs/worker`、`/api/jobs/sweep` | 通す。中の Route Handler が状態を読んで、4・5 節の動きをする。**中の扱い（PR 4・5）が入るまでは 503 の JSON にする**（LINE の再送と Cloud Tasks の再試行に任せ、メンテナンス中に DB に届かないようにする） |
 | `DELETE` `/api/auth/session`（ログアウト） | 通す。DB と Auth に触れず、ログインと通しの Cookie を消すだけ |
 | 確認用の通しを持つリクエストの、スタッフの画面（`/`、`/login`、`/analytics`、`/applicants`、`/interviews`、`/jobs`、`/line-send`、`/masters`、`/selections`、`/users` とその下）、`/api/auth/session`、`/api/files/*`、`/api/export/*`、`/api/qr/[id]/image` | 通す |
+| JavaScript から呼ばれた Server Action（`Next-Action` ヘッダーあり。経路を問わず、素通しの経路への呼び出しも含む。確認用の通しで通れるものを除く） | 503。`Content-Type: text/plain` と決まった ASCII の短い本文（6 節の「実装で決めたこと」3。画面はこの本文で、止められたと分かる） |
 | `/line` 以下、`/api/qr/[id]` | 503。応募者向けの HTML |
 | `/api/mypage/*`・`/api/survey/*`・`/api/line/register` | 503。JSON `{ error, code: "maintenance" }` |
 | その他の `/api/*` | 503。画面の移動（`Accept: text/html`）には「直前の操作は実行されていません」の HTML、ほかは同じ JSON |
-| そのほか（スタッフの画面、`/login`、Server Action の呼び出し） | 503。スタッフ向けの HTML。`GET`・`HEAD` 以外（Server Action と JavaScript なしのフォームの送信）は「直前の操作は実行されていません」の HTML |
+| そのほか（スタッフの画面、`/login`） | 503。スタッフ向けの HTML。`GET`・`HEAD` 以外（JavaScript なしのフォームの送信）は「直前の操作は実行されていません」の HTML |
 
 - 503 の応答には `Cache-Control: no-store`、`X-Robots-Tag: noindex`、終了予定があれば `Retry-After` を付ける
 - HTML は proxy の中で組み立てる。設定の値は必ずエスケープする。「もう一度読み込む」は今の URL へのリンク（`href=""`）にして、URL の引数を画面に埋め込まない
