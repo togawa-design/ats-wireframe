@@ -18,6 +18,8 @@ describe("メンテナンス中の振り分け（ADR-0004 の 2 節の表）", (
     ["DELETE", "/api/auth/session"],
     ["GET", "/maintenance/bypass"],
     ["POST", "/maintenance/bypass"],
+    ["POST", "/api/jobs/worker"],
+    ["POST", "/api/jobs/sweep"],
     ["GET", "/api/line-images/0b6f1c1e-1d2e-4c3b-9a8f-123456789abc.jpg"],
   ])("%s %s は中の Route Handler に任せる", (method, pathname) => {
     expect(classifyMaintenanceRequest(req(method, pathname))).toEqual({ type: "pass" });
@@ -37,12 +39,14 @@ describe("メンテナンス中の振り分け（ADR-0004 の 2 節の表）", (
     expect(classifyMaintenanceRequest(req(method, pathname)).type).not.toBe("pass");
   });
 
-  it.each(["/api/webhooks/line", "/api/jobs/worker", "/api/jobs/sweep"])(
-    "%s は、中の扱い（PR 4・5）が入るまで 503 の JSON（DB に届かない）",
-    (p) => {
-      expect(classifyMaintenanceRequest(req("POST", p))).toEqual({ type: "json" });
-    }
-  );
+  it("LINE の Webhook は、中の扱い（PR 5）が入るまで 503 の JSON（DB に届かない）", () => {
+    expect(classifyMaintenanceRequest(req("POST", "/api/webhooks/line"))).toEqual({ type: "json" });
+  });
+
+  it.each(["/api/jobs/worker", "/api/jobs/sweep"])("%s への Server Action の呼び出しと GET は閉じる", (p) => {
+    expect(classifyMaintenanceRequest(req("POST", p, { isServerAction: true }))).toEqual({ type: "json" });
+    expect(classifyMaintenanceRequest(req("GET", p)).type).not.toBe("pass");
+  });
 
   it("素通しの経路への Server Action の呼び出しは閉じる", () => {
     expect(classifyMaintenanceRequest(req("DELETE", "/api/auth/session", { isServerAction: true }))).toEqual({

@@ -21,12 +21,14 @@ const PUBLIC_FILES = new Set(["/favicon.ico"]);
 
 /**
  * 中の Route Handler に任せる経路。パスは完全一致、メソッドも固定。
- * LINE の Webhook・ワーカー・掃除役（ADR では素通しにして中で状態を読む）は、中の扱い（PR 4・5）が入るまでは
- * ここに入れず 503 にする（Cloud Tasks と LINE の再送に任せる）。メンテナンス中に DB に届かないようにするため
+ * ワーカーと掃除役は、中で状態を読み、DB に触れず 200 を返す（ADR-0004 の 5 節。OIDC の確認は中で行う）。
+ * LINE の Webhook は、中の扱い（PR 5）が入るまではここに入れず 503 にする（LINE の再送に任せる）
  */
 const PASS_ROUTES: Record<string, readonly string[]> = {
   "/api/maintenance": ["GET", "HEAD"],
   "/api/auth/session": ["DELETE"],
+  "/api/jobs/worker": ["POST"],
+  "/api/jobs/sweep": ["POST"],
   // 確認用の通しの入口（ページではなく Route Handler。ほかの画面の Server Action をここから呼ばせない）
   "/maintenance/bypass": ["GET", "POST"],
 };

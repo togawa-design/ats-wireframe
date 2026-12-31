@@ -246,10 +246,10 @@ const CLOSED: Entry[] = [
   ["GET", "/api/auth/session", "json"],
   ["POST", "/api/maintenance", "json"],
   ["GET", "/api/%6daintenance", "json"],
-  // 中の扱い（PR 4・5）が入るまでは素通しにしない
+  // 中の扱い（PR 5）が入るまでは素通しにしない
   ["POST", "/api/webhooks/line", "json"],
-  ["POST", "/api/jobs/worker", "json"],
-  ["POST", "/api/jobs/sweep", "json"],
+  ["GET", "/api/jobs/worker", "json"],
+  ["GET", "/api/jobs/sweep", "json"],
   ["GET", "/api/line-images/not-a-uuid.jpg", "json"],
   ["POST", `/api/line-images/${IMAGE}`, "json"],
   ["DELETE", "/api/auth/session", "action", { "next-action": "0".repeat(40) }],
@@ -320,6 +320,11 @@ test("DB と Auth に届かない状態で起動し、入なら全入口が表�
     expect(image.status()).toBe(404);
     expect((await image.json()).error).toBe("見つかりません");
     expect((await api.get("/favicon.ico")).status()).toBe(200);
+    // ワーカーと掃除役は中の経路に任せる。OIDC の設定がないサーバーでは、DB に触れずに 401
+    for (const p of ["/api/jobs/worker", "/api/jobs/sweep"]) {
+      const res = await api.post(p, { data: {} });
+      expect(res.status(), p).toBe(401);
+    }
     // 確認用の通しの入口は通す。公開のオリジンが未設定のサーバーでは、Origin が何でも拒否する
     expect((await api.get("/maintenance/bypass")).status()).toBe(200);
     for (const origin of [base, "null"]) {

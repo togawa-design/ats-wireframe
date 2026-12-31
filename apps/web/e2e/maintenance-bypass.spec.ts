@@ -5,6 +5,7 @@ import path from "node:path";
 import { test, expect, type APIRequestContext, type BrowserContext, type Page } from "@playwright/test";
 import { Client } from "pg";
 import { E2E_DATABASE_URL } from "./database-url";
+import { E2E_STAFF_EMAIL } from "./global-setup";
 import { E2E_MAINTENANCE_BUCKET, maintenanceCli, writeRawState } from "./maintenance-state";
 
 // 確認用の通し（ADR-0004 の 3 節・画面の仕様 10 節）。入にするので maintenance の project で流す。
@@ -222,11 +223,15 @@ test("通しがあっても、応募者の入口・Webhook・ジョブ・素通�
     ["GET", "/line/mypage"], ["GET", "/line/register?token=x"], ["GET", "/line/survey"], ["POST", "/line/register"],
     ["GET", "/api/qr/abc"], ["GET", "/api/mypage/me"], ["POST", "/api/mypage/profile"], ["POST", "/api/mypage/documents"],
     ["GET", "/api/survey/abc"], ["POST", "/api/survey/abc/respond"], ["POST", "/api/line/register"],
-    ["POST", "/api/webhooks/line"], ["POST", "/api/jobs/worker"], ["POST", "/api/jobs/sweep"],
+    ["POST", "/api/webhooks/line"], ["GET", "/api/jobs/worker"], ["GET", "/api/jobs/sweep"],
     ["GET", "/unknown"],
   ] as const) {
     const res = await page.request.fetch(p, { method });
     expect(res.status(), `${method} ${p}`).toBe(503);
+  }
+  // ワーカーと掃除役の POST は、通しに関係なく中の経路が受ける（PR 4）。OIDC のトークンがないので 401
+  for (const p of ["/api/jobs/worker", "/api/jobs/sweep"]) {
+    expect((await page.request.post(p, { data: {} })).status(), p).toBe(401);
   }
   for (const [method, p] of [["GET", "/api/maintenance"], ["GET", "/maintenance/bypass"], ["POST", "/maintenance/bypass"]] as const) {
     const res = await page.request.fetch(p, { method, headers: { "next-action": "0".repeat(40) } });
@@ -408,6 +413,38 @@ test("ページのエラーは、レイアウトの内側に出て目印が残�
       await db.query('ALTER TABLE "Tag_e2e_hidden" RENAME TO "Tag"');
     }
   } finally {
+    await db.end();
+  }
+});
+
+test("通しの人の進み具合の画面は、処理が止まっていて終了後に始まることを出し、読み直しを続ける", async ({ page, context }) => {
+  const { value } = issue();
+  await waitForStatus(value, 200);
+  await setBypass(context, value);
+  const notice = page.getByRole("status").filter({
+    hasText: "メンテナンス中のため、処理は止まっています。メンテナンスの終了後に始まります（途中のものは続きから再開します）。",
+  });
+  const db = new Client({ connectionString: E2E_DATABASE_URL.split("?")[0] });
+  await db.connect();
+  // 始まらないまま順番待ちのジョブを直接置く（E2E の直接呼ぶ形は、ワーカーの経路の判定を通らないため）
+  const id = randomUUID();
+  try {
+    await db.query(
+      `INSERT INTO "BackgroundJob" (id, type, created_by, idempotency_key, scope, updated_at)
+       SELECT $1, 'export_applicants', id, $2, '{"positionType": null}', now() FROM "Staff" WHERE email = $3`,
+      [id, randomUUID(), E2E_STAFF_EMAIL]
+    );
+    await page.goto(`/jobs/${id}`);
+    await expect(banner(page)).toBeVisible();
+    await expect(notice).toBeVisible();
+    await expect(page.getByText("メンテナンス中は処理を止めています")).toHaveCount(0);
+
+    // 読み直しが続いていれば、状態が変わると画面に出る。終われば文は消える
+    await db.query(`UPDATE "BackgroundJob" SET status = 'failed', pause_reason = 'stalled', finished_at = now() WHERE id = $1`, [id]);
+    await expect(notice).toHaveCount(0, { timeout: 20_000 });
+    await expect(page).toHaveURL(new RegExp(`/jobs/${id}$`));
+  } finally {
+    await db.query(`DELETE FROM "BackgroundJob" WHERE id = $1`, [id]);
     await db.end();
   }
 });
