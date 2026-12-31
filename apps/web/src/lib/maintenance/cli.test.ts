@@ -4,10 +4,13 @@
  * Firebase の Storage エミュレーターは世代の条件を見ないことがあるため、条件が実際に送られることはここで確かめる。
  */
 import { execFile } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { hashBypassValue, isBypassValueShape } from "./bypass";
 import { parseMaintenanceState } from "./state-schema";
 
 const cwd = path.join(__dirname, "../../..");
@@ -272,5 +275,107 @@ describe("切り替えのコマンド（偽の Cloud Storage）", { timeout: 60_
     const r = await cli(["status"], { MAINTENANCE_STATE_BUCKET: "" });
     expect(r.code).toBe(1);
     expect(r.stderr).toContain("バケット名");
+  });
+
+  const issuedFrom = (stdout: string) => ({
+    id: /発行 ID: (\S+)/.exec(stdout)![1],
+    value: /本人に渡す）: (\S+)/.exec(stdout)![1],
+  });
+
+  it("bypass issue は値を標準出力に 1 回だけ出し、状態にはハッシュと 4 時間の期限だけを書く", async () => {
+    await cli(["init"]);
+    await cli(["on"]);
+    const gen = stored!.generation;
+    preconditions = [];
+    const before = Date.now();
+    const r = await cli(["bypass", "issue"]);
+    expect(r.code).toBe(0);
+    const { id, value } = issuedFrom(r.stdout);
+    expect(isBypassValueShape(value)).toBe(true);
+    expect(r.stdout.split(value)).toHaveLength(2);
+    expect(r.stderr).not.toContain(value);
+    const raw = stored!.body.toString("utf8");
+    expect(raw).not.toContain(value);
+    expect(state().bypass).toEqual([{ id, hash: hashBypassValue(value), expiresAt: expect.any(String) }]);
+    expect(r.stdout).not.toContain(state().bypass[0].hash);
+    const ttl = Date.parse(state().bypass[0].expiresAt) - before;
+    expect(ttl).toBeGreaterThanOrEqual(4 * 3_600_000);
+    expect(ttl).toBeLessThan(4 * 3_600_000 + 60_000);
+    expect(preconditions).toEqual([String(gen)]);
+    const status = await cli(["status"]);
+    expect(status.stdout).toContain(id);
+    expect(status.stdout).not.toContain(value);
+    expect(status.stdout).not.toContain(state().bypass[0].hash);
+  });
+
+  it("端末でない出力（パイプ）では bypass issue は失敗し、何も書かず値も出さない（エミュレーター以外）", async () => {
+    stored = { body: Buffer.from(JSON.stringify({ version: 1, enabled: true, bypass: [], windows: [] })), generation: 5 };
+    // エミュレーターの指定を外して偽の Cloud Storage に向ける。本物に出ないよう、手元以外への接続は子プロセスの中で断つ
+    const guard = `import net from "node:net";
+const connect = net.Socket.prototype.connect;
+net.Socket.prototype.connect = function (...args) {
+  const o = Array.isArray(args[0]) ? args[0][0] : args[0];
+  const h = typeof o === "object" ? (o.host ?? "localhost") : (args[1] ?? "localhost");
+  if (!(typeof o === "object" && o.path) && !["127.0.0.1", "localhost", "::1"].includes(h)) throw new Error("blocked " + h);
+  return connect.apply(this, args);
+};`;
+    const home = mkdtempSync(path.join(tmpdir(), "mt-cli-"));
+    try {
+      const env = {
+        HOME: home,
+        FIREBASE_STORAGE_EMULATOR_HOST: "",
+        STORAGE_EMULATOR_HOST: `http://${host}`,
+        METADATA_SERVER_DETECTION: "none",
+        NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent(guard)}`,
+      };
+      // 偽の Cloud Storage を読めていること
+      expect((await cli(["status"], env)).code).toBe(0);
+      const r = await cli(["bypass", "issue"], env);
+      expect(r.code).toBe(1);
+      expect(r.stderr).toContain("端末で直接実行");
+      expect(r.stdout).toBe("");
+      expect(preconditions).toEqual([]);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it("bypass revoke <発行 ID> はその 1 つだけ無効にする。off は全部消す", async () => {
+    await cli(["init"]);
+    await cli(["on"]);
+    const a = issuedFrom((await cli(["bypass", "issue"])).stdout);
+    const b = issuedFrom((await cli(["bypass", "issue"])).stdout);
+    expect((await cli(["bypass", "revoke", a.id])).code).toBe(0);
+    expect(state().bypass.map((x) => x.id)).toEqual([b.id]);
+    expect((await cli(["off"])).code).toBe(0);
+    expect(state().bypass).toEqual([]);
+  });
+
+  it("ほかの操作と重なった発行は失敗し、値を出さない", async () => {
+    await cli(["init"]);
+    beforeUpload = async () => {
+      stored = { body: stored!.body, generation: ++nextGeneration };
+    };
+    const r = await cli(["bypass", "issue"]);
+    expect(r.code).toBe(1);
+    expect(r.stderr).toContain("ほかの操作と重なりました");
+    expect(r.stdout).not.toContain("本人に渡す");
+    expect(state().bypass).toEqual([]);
+  });
+
+  it.each([
+    ["サブ操作なし", ["bypass"], "操作を指定"],
+    ["知らないサブ操作", ["bypass", "list"], "操作を指定"],
+    ["ID なしの revoke", ["bypass", "revoke"], "発行 ID を指定"],
+    ["ID の位置に引数", ["bypass", "revoke", "--bucket", "test-bucket"], "発行 ID を指定"],
+    ["無い ID の revoke", ["bypass", "revoke", "nothere"], "ありません"],
+    ["知らない引数", ["bypass", "issue", "--name", "x"], "--name は使えません"],
+    ["位置の引数", ["bypass", "issue", "someone"], "引数を読めません"],
+  ])("bypass の%s は何も書かずに失敗する", async (_, args, message) => {
+    stored = { body: Buffer.from(JSON.stringify({ version: 1, enabled: true, bypass: [], windows: [] })), generation: 5 };
+    const r = await cli(args);
+    expect(r.code).toBe(1);
+    expect(r.stderr).toContain(message);
+    expect(preconditions).toEqual([]);
   });
 });

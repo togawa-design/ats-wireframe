@@ -22,7 +22,7 @@ export default defineConfig({
   projects: [
     {
       name: "authenticated",
-      testIgnore: ["**/invalid-session.spec.ts", "**/export-jobs.spec.ts", "**/maintenance.spec.ts"],
+      testIgnore: ["**/invalid-session.spec.ts", "**/export-jobs.spec.ts", "**/maintenance*.spec.ts"],
       use: {
         ...devices["Desktop Chrome"],
         storageState: AUTH_STATE_PATH,
@@ -43,7 +43,7 @@ export default defineConfig({
     {
       // メンテナンスを入にするとほかのテストが全部 503 になるので、一番最後に単独で流す
       name: "maintenance",
-      testMatch: "**/maintenance.spec.ts",
+      testMatch: ["**/maintenance.spec.ts", "**/maintenance-bypass.spec.ts"],
       dependencies: ["after-all"],
       use: {
         ...devices["Desktop Chrome"],
@@ -58,6 +58,8 @@ export default defineConfig({
     timeout: 120_000,
     env: {
       DATABASE_URL: E2E_DATABASE_URL,
+      // 確認用の通しの入口は、Origin がこの値と一致する POST だけを受け付ける（ADR-0004）
+      PUBLIC_APP_ORIGIN: baseURL,
       FIREBASE_AUTH_EMULATOR_HOST: process.env.FIREBASE_AUTH_EMULATOR_HOST ?? "localhost:9099",
       FIREBASE_STORAGE_EMULATOR_HOST:
         process.env.FIREBASE_STORAGE_EMULATOR_HOST ?? "localhost:9199",

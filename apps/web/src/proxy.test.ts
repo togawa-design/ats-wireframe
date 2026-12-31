@@ -89,13 +89,19 @@ describe("切のときのログインの確認は、以前の matcher と同じ�
     "/", "/applicants", "/applicants/abc", "/analytics", "/interviews", "/jobs/1", "/selections", "/users",
     "/masters/media/1/import", "/line", "/line/", "/line/mypage", "/line-send", "/line-send/", "/lineup", "/liner",
     "/line%2Fmypage", "/LINE", "/login", "/login/x", "/loginx", "/api", "/api/x", "/apix", "/_next/static/a.js",
-    "/_next/image", "/_next/data", "/favicon.ico", "/faviconXico", "/file.svg", "/maintenance/bypass", "/%61pplicants",
+    "/_next/image", "/_next/data", "/favicon.ico", "/faviconXico", "/file.svg", "/maintenance/bypass/x", "/maintenance", "/%61pplicants",
     "/unknown",
   ];
   it.each(paths)("%s", (p) => {
     expect(requiresStaffLogin(p)).toBe(
       unstable_doesMiddlewareMatch({ config: PREVIOUS_CONFIG, url: `http://localhost${p}` })
     );
+  });
+
+  it("確認用の通しの入口（完全一致）だけは、ログインの前に使うので対象外にした", () => {
+    expect(requiresStaffLogin("/maintenance/bypass")).toBe(false);
+    expect(requiresStaffLogin("/maintenance/bypass/")).toBe(true);
+    expect(requiresStaffLogin("/maintenance/bypassx")).toBe(true);
   });
 
   it("matcher を持たない（全パスに効く）", async () => {

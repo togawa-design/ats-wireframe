@@ -88,3 +88,31 @@ describe("GET /api/maintenance", () => {
     expect(await res.text()).toBe("");
   });
 });
+
+describe("GET /api/maintenance の bypass（通した印は proxy が付ける）", () => {
+  beforeEach(() => {
+    vi.stubEnv("MAINTENANCE_STATE_BUCKET", "b");
+    vi.spyOn(console, "log").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    __resetMaintenanceStateForTest();
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+
+  const marked = () => new Request("http://localhost/api/maintenance", { headers: { "x-ats-maintenance-bypass": "bypass-id" } });
+  const plain = () => new Request("http://localhost/api/maintenance");
+
+  it.each([
+    ["入で印あり", true, marked, true],
+    ["入で印なし", true, plain, false],
+    ["切で印あり", false, marked, false],
+  ])("%s", async (_, enabled, request, expected) => {
+    __resetMaintenanceStateForTest(async () => state({ enabled }));
+    const res = await GET(request());
+    const text = await res.text();
+    expect(JSON.parse(text).bypass).toBe(expected);
+    expect(text).not.toContain("bypass-id");
+    expect(text).not.toContain(HASH);
+  });
+});

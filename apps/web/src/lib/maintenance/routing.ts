@@ -27,6 +27,8 @@ const PUBLIC_FILES = new Set(["/favicon.ico"]);
 const PASS_ROUTES: Record<string, readonly string[]> = {
   "/api/maintenance": ["GET", "HEAD"],
   "/api/auth/session": ["DELETE"],
+  // 確認用の通しの入口（ページではなく Route Handler。ほかの画面の Server Action をここから呼ばせない）
+  "/maintenance/bypass": ["GET", "POST"],
 };
 
 const LINE_IMAGE_PREFIX = "/api/line-images/";
@@ -98,8 +100,9 @@ export function classifyMaintenanceRequest(req: RouteRequest): MaintenanceRoute 
 /**
  * 切のときにスタッフのログインの Cookie を確かめる範囲。以前の matcher と同じ範囲をコードで保つ
  * （`/line` と `/line/...` は応募者向けで対象外、`/line-send` はスタッフ用なので対象）。
+ * 確認用の通しの入口 `/maintenance/bypass` は、ログインの前に使うので対象外（完全一致）。
  */
-const LOGIN_EXCLUDED = /^\/(?:login|line(?:\/|$)|api|_next\/static|_next\/image|favicon.ico)/;
+const LOGIN_EXCLUDED = /^\/(?:login|line(?:\/|$)|api|_next\/static|_next\/image|favicon.ico|maintenance\/bypass$)/;
 
 export function requiresStaffLogin(pathname: string): boolean {
   return !LOGIN_EXCLUDED.test(pathname);

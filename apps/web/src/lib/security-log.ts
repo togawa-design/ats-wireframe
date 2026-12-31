@@ -48,7 +48,9 @@ export type SecurityEvent =
   | "job.operated"
   | "job.stalled"
   | "job.enqueue_failed"
-  | "job.sweeper_ran";
+  | "job.sweeper_ran"
+  // メンテナンスモード（ADR-0004）
+  | "maintenance.bypass_used";
 
 export type SecurityLogEntry = {
   event: SecurityEvent;

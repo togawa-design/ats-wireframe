@@ -46,7 +46,7 @@ function LoginForm() {
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-background p-6">
+    <div className="flex flex-1 items-center justify-center bg-background p-6">
       <Card className="w-full max-w-sm border-border">
         <CardHeader>
           <CardTitle className="text-center text-lg font-bold text-foreground">

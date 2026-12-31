@@ -16,6 +16,8 @@ describe("メンテナンス中の振り分け（ADR-0004 の 2 節の表）", (
     ["GET", "/api/maintenance"],
     ["HEAD", "/api/maintenance"],
     ["DELETE", "/api/auth/session"],
+    ["GET", "/maintenance/bypass"],
+    ["POST", "/maintenance/bypass"],
     ["GET", "/api/line-images/0b6f1c1e-1d2e-4c3b-9a8f-123456789abc.jpg"],
   ])("%s %s は中の Route Handler に任せる", (method, pathname) => {
     expect(classifyMaintenanceRequest(req(method, pathname))).toEqual({ type: "pass" });
@@ -77,7 +79,7 @@ describe("メンテナンス中の振り分け（ADR-0004 の 2 節の表）", (
     expect(classifyMaintenanceRequest(req("GET", "/api/files/applicants/x/resume"))).toEqual({ type: "json" });
   });
 
-  it.each(["/", "/login", "/applicants", "/line-send", "/lineup", "/maintenance/bypass", "/unknown"])(
+  it.each(["/", "/login", "/applicants", "/line-send", "/lineup", "/maintenance/bypass/", "/unknown"])(
     "%s はスタッフ向けの HTML",
     (p) => {
       expect(classifyMaintenanceRequest(req("GET", p))).toEqual({ type: "html", page: "staff" });
@@ -139,6 +141,7 @@ describe("全経路の分類", () => {
     "route:/api/survey/x": "json",
     "route:/api/survey/x/respond": "json",
     "route:/api/webhooks/line": "json",
+    "route:/maintenance/bypass": "pass",
     "page:/line/mypage": "html:applicant-line",
     "page:/line/register": "html:applicant-line",
     "page:/line/survey": "html:applicant-line",

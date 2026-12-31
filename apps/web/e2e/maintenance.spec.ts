@@ -46,6 +46,7 @@ async function startServer(port: number, env: Record<string, string>) {
       LINE_CHANNEL_ACCESS_TOKEN: "",
       LINE_CHANNEL_SECRET: "",
       JOBS_QUEUE_MODE: "",
+      PUBLIC_APP_ORIGIN: "",
       MAINTENANCE_STATE_CACHE_MS: "500",
       ...env,
     },
@@ -204,7 +205,8 @@ const CLOSED: Entry[] = [
   ["GET", "/%61pplicants", "staff"],
   ["GET", "/line-send", "staff"],
   ["GET", "/unknown", "staff"],
-  ["GET", "/maintenance/bypass", "staff"],
+  ["GET", "/maintenance", "staff"],
+  ["PUT", "/maintenance/bypass", "not-executed"],
   ["GET", "/file.svg", "staff"],
   ["GET", "/_next/image?url=%2Ffile.svg&w=64&q=75", "staff"],
   ["GET", "/applicants", "staff", { "x-middleware-subrequest": "proxy:proxy:proxy:proxy:proxy" }],
@@ -311,6 +313,13 @@ test("DB と Auth に届かない状態で起動し、入なら全入口が表�
     expect(image.status()).toBe(404);
     expect((await image.json()).error).toBe("見つかりません");
     expect((await api.get("/favicon.ico")).status()).toBe(200);
+    // 確認用の通しの入口は通す。公開のオリジンが未設定のサーバーでは、Origin が何でも拒否する
+    expect((await api.get("/maintenance/bypass")).status()).toBe(200);
+    for (const origin of [base, "null"]) {
+      const res = await api.post("/maintenance/bypass", { form: { key: "x".repeat(43) }, headers: { origin } });
+      expect(res.status(), origin).toBe(403);
+      expect(res.headers()["set-cookie"], origin).toBeUndefined();
+    }
     const staticDir = path.join(cwd, ".next/static/chunks");
     const chunk = readdirSync(staticDir).find((f) => f.endsWith(".js"))!;
     expect((await api.get(`/_next/static/chunks/${chunk}`)).status()).toBe(200);

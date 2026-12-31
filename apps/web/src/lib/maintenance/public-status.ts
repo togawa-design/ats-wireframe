@@ -14,7 +14,7 @@ export type PublicMaintenanceStatus = {
   startAt?: string;
   endAt?: string;
   overdue: boolean;
-  /** 確認用の通しで通っているか（通しは PR 2 で入れる） */
+  /** 確認用の通しで通っているか */
   bypass: boolean;
   /** 画面の版（ビルドのたびに作る乱数）。開いたままの画面が、版が変わったかを知るため */
   build: string;

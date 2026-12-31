@@ -4,6 +4,7 @@ import { SESSION_COOKIE_NAME } from "@/lib/auth-constants";
 import { bodySizeAllowed, classifyMaintenanceRequest, requiresStaffLogin } from "@/lib/maintenance/routing";
 import { maintenanceHtmlResponse, maintenanceJsonResponse } from "@/lib/maintenance/response";
 import { getMaintenanceSnapshot, stateForScreens } from "@/lib/maintenance/state";
+import { BYPASS_COOKIE, BYPASS_HEADER, findValidBypass, isBypassAllowedPath } from "@/lib/maintenance/bypass";
 
 // Next.js 16: `middleware.ts`/`middleware()` は `proxy.ts`/`proxy()` に改名された。Node.js のランタイムで動く。
 //
@@ -29,19 +30,32 @@ export async function proxy(request: NextRequest) {
     );
   }
 
+  // 通した印のヘッダーは、外から来たものを切・入にかかわらず常に消す（画面がこの印で目印を出すため）
+  const requestHeaders = new Headers(request.headers);
+  requestHeaders.delete(BYPASS_HEADER);
+  const next = () => NextResponse.next({ request: { headers: requestHeaders } });
+
   // 画面と画面向けは、読めなければ直前に読めた値（一度も読めていなければ通常どおり）
   const state = stateForScreens(await getMaintenanceSnapshot());
   if (state?.enabled) {
+    // 確認用の通し: Cookie の値のハッシュが状態の JSON にあり、期限内か（判定にヘッダーは使わない）
+    const cookie = request.cookies.get(BYPASS_COOKIE)?.value;
+    const bypass = cookie ? findValidBypass(state, cookie, new Date()) : null;
+    if (bypass) requestHeaders.set(BYPASS_HEADER, bypass.id);
+
     const route = classifyMaintenanceRequest({
       method: request.method,
       pathname,
       accept: request.headers.get("accept"),
       isServerAction: request.headers.has("next-action"),
     });
-    if (route.type === "html") return maintenanceHtmlResponse(state, route.page, request.method);
-    if (route.type === "json") return maintenanceJsonResponse(state, request.method);
-    // static と pass は、下のログインの確認の対象外（/api と静的ファイル）なのでそのまま通す
-    return NextResponse.next();
+    // static と pass は、下のログインの確認の対象外（/api・静的ファイル・通しの入口）なのでそのまま通す
+    if (route.type === "static" || route.type === "pass") return next();
+    // 通しを持つ人は、スタッフの画面と一部の API だけ通常どおり（下のログインの確認を受ける）
+    if (!bypass || !isBypassAllowedPath(pathname)) {
+      if (route.type === "html") return maintenanceHtmlResponse(state, route.page, request.method);
+      return maintenanceJsonResponse(state, request.method);
+    }
   }
 
   if (requiresStaffLogin(pathname) && !request.cookies.has(SESSION_COOKIE_NAME)) {
@@ -50,5 +64,5 @@ export async function proxy(request: NextRequest) {
     return NextResponse.redirect(loginUrl);
   }
 
-  return NextResponse.next();
+  return next();
 }

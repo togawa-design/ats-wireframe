@@ -150,3 +150,50 @@ ${parts.join("\n")}
 </body>
 </html>`;
 }
+
+export type BypassPageError = "invalid" | "origin" | "too_large";
+
+const BYPASS_ERRORS: Record<BypassPageError, string> = {
+  invalid: "確認用の値が正しくないか、期限が切れています。",
+  origin: "この画面からは受け付けられませんでした。渡された正しいアドレスで開き直してください。",
+  too_large: "送る内容が大きすぎます。値だけを貼り付けてください。",
+};
+
+/**
+ * 確認用の通しの入口の画面（ADR-0004 の 3 節）。値は URL に付けず、ここに貼り付けて送る。
+ * 一般向けのメンテナンスの画面からはリンクしない。
+ * リファラーの指定は付けない（no-referrer にすると、フォームの送信の Origin が null になり、入口が受け付けない）。
+ */
+export function renderBypassPage(input: { error?: BypassPageError }): string {
+  const message = input.error ? BYPASS_ERRORS[input.error] : null;
+  const error = message ? `<p class="error" id="key-error" role="alert">${escapeHtml(message)}</p>` : "";
+  const invalidAttrs = message ? ` aria-invalid="true" aria-describedby="key-error"` : "";
+  return `<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>${message ? "入力を確かめてください | " : ""}確認用の表示</title>
+<style>${STYLE}
+label{display:block;font-weight:700;margin:0 0 0.25rem}
+input{width:100%;min-height:2.75rem;padding:0.5rem 0.75rem;border:1px solid #5B6670;border-radius:0.5rem;font:inherit}
+input:focus-visible{outline:3px solid #1B3F52;outline-offset:2px}
+button.button{border:0;font:inherit;font-weight:700;cursor:pointer}
+.error{color:#B42318;font-weight:700}
+</style>
+</head>
+<body class="staff">
+<main><div class="card">
+<h1>確認用の表示</h1>
+<p>メンテナンス中に、確かめのために画面を開く人だけが使います。渡された値を貼り付けてください。</p>
+${error}
+<form method="post" action="/maintenance/bypass">
+<label for="key">確認用の値</label>
+<input id="key" name="key" type="password" autocomplete="off" spellcheck="false" required${invalidAttrs}>
+<button class="button" type="submit">確認用に開く</button>
+</form>
+</div></main>
+</body>
+</html>`;
+}

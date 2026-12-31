@@ -1,9 +1,12 @@
 /**
  * 切り替えのコマンドが状態に加える変更（ADR-0004 の 1 節「切り替えの操作」）。
  * 読み書きは scripts/maintenance.ts が行い、ここは状態を受け取って新しい状態を返すだけ（テストしやすくするため）。
- * 確認用の通しの発行・取り消しは PR 2 で足す。
  */
+import type { IssuedBypass } from "./bypass";
 import { MAINTENANCE_WINDOWS_KEPT, type MaintenanceState } from "./state-schema";
+
+/** 同時に持てる通しの数（状態の JSON の確かめの上限 100 より十分小さく） */
+const MAX_BYPASS = 50;
 
 export class MaintenanceCommandError extends Error {}
 
@@ -85,6 +88,23 @@ export function applyOff(state: MaintenanceState, now: Date): MaintenanceState {
   delete next.startAt;
   delete next.endAt;
   return stamp(next, now);
+}
+
+/**
+ * 確認用の通しを足す（ADR-0004 の 3 節）。期限の切れたものはここで消す。
+ * 入の前にも発行できる（off で全部消える）
+ */
+export function applyBypassIssue(state: MaintenanceState, issued: IssuedBypass, now: Date): MaintenanceState {
+  const alive = state.bypass.filter((b) => Date.parse(b.expiresAt) > now.getTime());
+  if (alive.length >= MAX_BYPASS) throw new MaintenanceCommandError(`通しは同時に ${MAX_BYPASS} 個までです`);
+  if (alive.some((b) => b.id === issued.entry.id)) throw new MaintenanceCommandError("発行 ID が重なりました。もう一度実行してください");
+  return stamp({ ...state, bypass: [...alive, issued.entry] }, now);
+}
+
+/** 発行 ID を指定して通しを無効にする */
+export function applyBypassRevoke(state: MaintenanceState, id: string, now: Date): MaintenanceState {
+  if (!state.bypass.some((b) => b.id === id)) throw new MaintenanceCommandError(`発行 ID ${id} の通しはありません`);
+  return stamp({ ...state, bypass: state.bypass.filter((b) => b.id !== id) }, now);
 }
 
 export type InfoInput = { serviceName?: string; contactStaff?: string; contactApplicant?: string };
