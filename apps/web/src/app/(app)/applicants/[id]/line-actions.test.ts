@@ -7,6 +7,9 @@ import { logPermissionDenied } from "@/lib/security-log";
 import { APPLICANT_ACCESS_DENIED } from "@/lib/applicant-access";
 import { sendTextMessage, sendImageMessage } from "@/lib/line/client";
 import { uploadOutboundLineImage } from "@/lib/firebase/storage";
+import { recordAuditLog } from "@/lib/audit-log";
+import { withRateLimit } from "@/lib/rate-limit";
+import { rateLimitMock } from "@/lib/rate-limit.mock";
 import { sendApplicantLineMessage } from "./line-actions";
 
 vi.mock("@/lib/prisma", () => ({
@@ -30,6 +33,8 @@ vi.mock("@/lib/security-log", () => ({
   logPermissionDenied: vi.fn(),
 }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
+vi.mock("@/lib/audit-log", () => ({ recordAuditLog: vi.fn() }));
+vi.mock("@/lib/rate-limit", async () => (await import("@/lib/rate-limit.mock")).rateLimitMock());
 
 const prismaMock = prisma as unknown as DeepMockProxy<PrismaClient>;
 const APPLICANT_ID = "11111111-1111-4111-8111-111111111111";
@@ -53,8 +58,9 @@ function jpgFile(size = 100) {
   return new File([new Uint8Array(size)], "photo.jpg", { type: "image/jpeg" });
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   vi.resetAllMocks();
+  vi.mocked(withRateLimit).mockImplementation((await rateLimitMock()).withRateLimit as never);
   mockReset(prismaMock);
   // 既定は「見てよい応募者」。拒否のテストでは 0 にする
   prismaMock.applicant.count.mockResolvedValue(1);
@@ -235,5 +241,57 @@ describe("見てよい応募者かの確認", () => {
     expect(sendImageMessage).not.toHaveBeenCalled();
     expect(uploadOutboundLineImage).not.toHaveBeenCalled();
     expect(prismaMock.lineMessage.create).not.toHaveBeenCalled();
+  });
+});
+
+describe("1 対 1 の送信の回数の制限と監査ログ", () => {
+  beforeEach(() => {
+    vi.mocked(getCurrentStaff).mockResolvedValue(mockStaff);
+    prismaMock.applicant.findUnique.mockResolvedValue({ line_user_id: "U1", hire_type: "new_grad" } as never);
+    vi.mocked(uploadOutboundLineImage).mockResolvedValue("a.jpg");
+  });
+
+  it.each([
+    ["text", () => textForm("架空の本文"), sendTextMessage],
+    ["image", () => imageForm(jpgFile()), sendImageMessage],
+  ])("%s: 送る前に監査ログを書き、本文は入れない", async (kind, form, send) => {
+    await sendApplicantLineMessage(APPLICANT_ID, form());
+
+    expect(recordAuditLog).toHaveBeenCalledWith({
+      staffId: STAFF_ID,
+      action: "line_send",
+      targetType: "Applicant",
+      targetId: APPLICANT_ID,
+      afterValue: { kind },
+    });
+    expect(JSON.stringify(vi.mocked(recordAuditLog).mock.calls)).not.toContain("架空の本文");
+    expect(vi.mocked(recordAuditLog).mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(send).mock.invocationCallOrder[0]
+    );
+  });
+
+  it.each([
+    ["text", () => textForm("こんにちは")],
+    ["image", () => imageForm(jpgFile())],
+  ])("%s: 制限にかかったら、アップロードも送信も記録もしない", async (_, form) => {
+    vi.mocked(withRateLimit).mockResolvedValueOnce({ ok: false });
+
+    await expect(sendApplicantLineMessage(APPLICANT_ID, form())).resolves.toEqual({
+      ok: false,
+      error: "短い間に続けて送信しています",
+    });
+    expect(uploadOutboundLineImage).not.toHaveBeenCalled();
+    expect(sendTextMessage).not.toHaveBeenCalled();
+    expect(sendImageMessage).not.toHaveBeenCalled();
+    expect(prismaMock.lineMessage.create).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["空の本文", () => textForm("   ")],
+    ["大きすぎる画像", () => imageForm(jpgFile(10 * 1024 * 1024 + 1))],
+    ["JPG でない画像", () => imageForm(new File([new Uint8Array(1)], "a.png", { type: "image/png" }))],
+  ])("%s は、回数を使わずに断る", async (_, form) => {
+    expect((await sendApplicantLineMessage(APPLICANT_ID, form())).ok).toBe(false);
+    expect(withRateLimit).not.toHaveBeenCalled();
   });
 });

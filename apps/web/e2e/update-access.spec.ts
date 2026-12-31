@@ -205,17 +205,18 @@ test("カンバンの移動は、別の職種区分からも、別のフロー�
 
 test("閲覧のみは CSV を書き出せず、ボタンも出ない", async ({ page }) => {
   for (const url of ["/api/export/applicants", "/api/export/offers"]) {
-    expect((await contexts.viewer.request.get(url)).status(), url).toBe(403);
-    expect((await contexts.recruiterGino.request.get(url)).status(), url).toBe(200);
+    const form = { idempotency_key: crypto.randomUUID() };
+    expect((await contexts.viewer.request.post(url, { form })).status(), url).toBe(403);
+    expect((await contexts.recruiterGino.request.post(url, { form })).status(), url).toBe(200);
   }
   const viewerPage = await contexts.viewer.newPage();
   await viewerPage.goto("/analytics");
   await expect(viewerPage.getByRole("heading", { name: "分析・レポート" })).toBeVisible();
-  await expect(viewerPage.getByRole("link", { name: /CSVエクスポート/ })).toHaveCount(0);
+  await expect(viewerPage.getByRole("button", { name: /CSV で書き出す/ })).toHaveCount(0);
   await viewerPage.close();
 
   await page.goto("/analytics");
-  await expect(page.getByRole("link", { name: /CSVエクスポート/ })).toHaveCount(2);
+  await expect(page.getByRole("button", { name: /CSV で書き出す/ })).toHaveCount(2);
 });
 
 test("アンケートの詳細は、見てよい応募者の回答だけを出す", async ({ page }) => {

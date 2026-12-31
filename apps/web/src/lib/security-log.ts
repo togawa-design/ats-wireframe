@@ -1,10 +1,11 @@
 import "server-only";
 import { createHash } from "node:crypto";
 import { headers } from "next/headers";
+import { clientIpFromForwardedFor } from "@/lib/client-ip";
 
 /**
  * 全社の監視ルール §3.2 の構造化ログ（アプリログ）を標準出力に JSON 1 行で書く。
- * Cloud Run / App Hosting では Cloud Logging が JSON を解析し、severity・各フィールドで検索・集計できる。
+ * Cloud Run では Cloud Logging が JSON を解析し、severity・各フィールドで検索・集計できる。
  *
  * 監査ログ（AuditLog テーブル, FR088）は「誰が何をしたか」を画面で見るための記録で、staff_id が必須。
  * ログイン失敗のように担当者が特定できない事象はこちらにだけ出す。
@@ -20,6 +21,8 @@ export type SecurityEvent =
   | "auth.failed"
   // 権限拒否（permission-denied）
   | "permission.denied"
+  // 回数の制限で断った
+  | "rate.limited"
   // データのエクスポート
   | "data.exported"
   // 管理者操作（ユーザー管理）
@@ -36,7 +39,16 @@ export type SecurityEvent =
   | "applicant.edited"
   | "applicant.deleted"
   // 設定の変更
-  | "settings.business_hours_changed";
+  | "settings.business_hours_changed"
+  // 裏で動かす処理（ADR-0003）
+  | "job.finished"
+  | "job.failed"
+  | "job.paused"
+  | "job.cancelled"
+  | "job.operated"
+  | "job.stalled"
+  | "job.enqueue_failed"
+  | "job.sweeper_ran";
 
 export type SecurityLogEntry = {
   event: SecurityEvent;
@@ -56,6 +68,13 @@ export type SecurityLogEntry = {
   targetId?: string;
   /** 業務時間外の操作か（監視で使う） */
   outsideBusinessHours?: boolean;
+  /** 送信などをまとめて行ったときの成功・失敗の件数（失敗の割合で通知できるように、文とは別に出す） */
+  succeeded?: number;
+  failed?: number;
+  /** 裏で動かす処理の種類・ID・対象の件数（ADR-0003 の監視の項目） */
+  jobType?: string;
+  jobId?: string;
+  total?: number;
 };
 
 /** 利用者の ID を、照合はできるが元に戻せない値にする（ルール §3.2 の「uid（ハッシュ可）」）。 */
@@ -67,7 +86,7 @@ export function hashId(id: string): string {
 async function requestContext(): Promise<{ ip?: string; requestId?: string }> {
   try {
     const h = await headers();
-    const ip = h.get("x-forwarded-for")?.split(",")[0]?.trim() || undefined;
+    const ip = h.has("x-forwarded-for") ? clientIpFromForwardedFor(h.get("x-forwarded-for")) : undefined;
     // Cloud Run は X-Cloud-Trace-Context: TRACE_ID/SPAN_ID;o=1 を付ける
     const trace = h.get("x-cloud-trace-context")?.split("/")[0];
     const requestId = h.get("x-request-id") || trace || undefined;
@@ -92,6 +111,11 @@ export async function logSecurityEvent(entry: SecurityLogEntry): Promise<void> {
       targetType: entry.targetType,
       targetId: entry.targetId,
       outsideBusinessHours: entry.outsideBusinessHours,
+      succeeded: entry.succeeded,
+      failed: entry.failed,
+      jobType: entry.jobType,
+      jobId: entry.jobId,
+      total: entry.total,
       requestId,
       ip,
     };
@@ -105,6 +129,8 @@ export async function logSecurityEvent(entry: SecurityLogEntry): Promise<void> {
 export function logPermissionDenied(params: {
   staffId?: string;
   permission: string;
+  /** 権限そのものではない理由で断ったとき（例: cross_site） */
+  reason?: string;
   targetType?: string;
   targetId?: string;
 }): Promise<void> {

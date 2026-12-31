@@ -21,7 +21,7 @@ export default defineConfig({
   projects: [
     {
       name: "authenticated",
-      testIgnore: "**/invalid-session.spec.ts",
+      testIgnore: ["**/invalid-session.spec.ts", "**/export-jobs.spec.ts"],
       use: {
         ...devices["Desktop Chrome"],
         storageState: AUTH_STATE_PATH,
@@ -31,7 +31,8 @@ export default defineConfig({
       // 多くのページをまとめて取得するテスト。ほかのテスト（特にカンバンのドラッグ）と同時に動くと
       // サーバーが遅れて、ドラッグが不発になるため、ほかが全部終わってから流す
       name: "after-all",
-      testMatch: "**/invalid-session.spec.ts",
+      // export-jobs は別のサーバーを起動し、応募者も削除するので、ほかの書き出しと同時に流さない
+      testMatch: ["**/invalid-session.spec.ts", "**/export-jobs.spec.ts"],
       dependencies: ["authenticated"],
       use: {
         ...devices["Desktop Chrome"],

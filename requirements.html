@@ -210,11 +210,12 @@
           <tr><td class="fr-id">FR030</td><td>LINE友達登録フロー</td><td>QRコード（LIFF）経由で簡単に友達追加＆LINE UserID紐付け。媒体経由はトークン照合方式</td><td><span class="badge badge-high">高</span></td></tr>
           <tr><td class="fr-id">FR031</td><td>メッセージ送信</td><td>タグ・ステータスで対象を絞って一斉送信。差し込み変数（氏名等）対応</td><td><span class="badge badge-high">高</span></td></tr>
           <tr><td class="fr-id">FR032</td><td>画像送受信</td><td>管理者→学生・学生→管理者の両方向での画像送受信</td><td><span class="badge badge-mid">中</span></td></tr>
-          <tr><td class="fr-id">FR033</td><td>送信履歴・開封集計</td><td>送信日時・送信数・開封率（集計値）の記録・表示。※個人単位の既読取得は LINE API 制約により不可</td><td><span class="badge badge-mid">中</span></td></tr>
+          <tr><td class="fr-id">FR033</td><td>送信履歴・開封集計</td><td>送信日時・送信数・開封率（集計値）の記録・表示。※個人単位の既読取得は LINE API 制約により不可。※見られる応募者が職種区分や担当で限られているスタッフには、自分が送った分だけを表示する（2026-12-30）</td><td><span class="badge badge-mid">中</span></td></tr>
           <tr><td class="fr-id">FR034 <span class="badge badge-shinsostu">新卒</span> <span class="badge badge-update">UPD</span></td><td>リッチメニュー管理</td><td><strong>複数メニューを管理・タグで自動割り当て</strong>（職種別・選考ステータス別等）。優先順位設定あり。公開中/下書きのステータス管理</td><td><span class="badge badge-high">高</span></td></tr>
           <tr><td class="fr-id">FR035 <span class="badge badge-shinsostu">新卒</span> <span class="badge badge-new">NEW</span></td><td>リッチメニュー自動切替</td><td>応募者のタグが変更された際に、RichMenuRule に基づき LINE 側のメニューを自動切り替え</td><td><span class="badge badge-high">高</span></td></tr>
           <tr><td class="fr-id">FR036 <span class="badge badge-update">UPD</span></td><td>LINEアンケート</td><td>LIFF経由のアンケートをLINEで送付・回答回収・集計。<br>
-            <strong>未回答者の抽出・再送信（リマインド）</strong>に対応：集計画面から対象アンケートの未回答者だけを抽出し、LINE送信画面にその条件を引き継いで一括送信できる。</td><td><span class="badge badge-mid">中</span></td></tr>
+            <strong>未回答者の抽出・再送信（リマインド）</strong>に対応：集計画面から対象アンケートの未回答者だけを抽出し、LINE送信画面にその条件を引き継いで一括送信できる。<br>
+            ※リマインドは、案内やリマインドを送ってから 1 時間たった相手だけに送る。送信とリマインドの回数の上限は LINE の一斉送信と同じ枠（security.html の API レートリミット）（2026-12-30）</td><td><span class="badge badge-mid">中</span></td></tr>
         </tbody>
       </table>
 

@@ -3,7 +3,7 @@ import { logPermissionDenied, logSecurityEvent } from "@/lib/security-log";
 import { getCurrentStaff } from "@/lib/auth";
 import { iterateApplicantsForExport } from "@/lib/analytics";
 import { recordAuditLog } from "@/lib/audit-log";
-import { GET } from "./route";
+import { POST } from "./route";
 
 vi.mock("@/lib/security-log", () => ({
   logPermissionDenied: vi.fn(),
@@ -14,22 +14,32 @@ vi.mock("@/lib/auth", () => ({
 }));
 vi.mock("@/lib/analytics", () => ({
   iterateApplicantsForExport: vi.fn(),
+  countApplicantsForExport: vi.fn(async () => 0),
 }));
 vi.mock("@/lib/audit-log", () => ({
   recordAuditLog: vi.fn(),
 }));
+vi.mock("@/lib/rate-limit", async () => (await import("@/lib/rate-limit.mock")).rateLimitMock());
 
-describe("GET /api/export/applicants", () => {
+const KEY = "22222222-2222-4222-8222-222222222222";
+/** 画面のフォームと同じ形の POST */
+function makeRequest(init: { headers?: Record<string, string> } = {}) {
+  const body = new FormData();
+  body.set("idempotency_key", KEY);
+  return new Request("http://localhost/api/export/applicants", { method: "POST", body, ...init });
+}
+
+describe("POST /api/export/applicants", () => {
   it("未ログインなら403", async () => {
     vi.mocked(getCurrentStaff).mockResolvedValue(null);
-    const res = await GET();
+    const res = await POST(makeRequest());
     expect(res.status).toBe(403);
     expect(recordAuditLog).not.toHaveBeenCalled();
   });
 
   it("面接官ロールでは403", async () => {
     vi.mocked(getCurrentStaff).mockResolvedValue({ id: "staff-1", role: "interviewer" } as never);
-    const res = await GET();
+    const res = await POST(makeRequest());
     expect(res.status).toBe(403);
   });
 
@@ -37,7 +47,7 @@ describe("GET /api/export/applicants", () => {
     vi.mocked(getCurrentStaff).mockResolvedValue({ id: "staff-1", role: "admin" } as never);
     vi.mocked(iterateApplicantsForExport).mockImplementation(async function* () {});
 
-    const res = await GET();
+    const res = await POST(makeRequest());
 
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")).toContain("text/csv");
@@ -49,7 +59,7 @@ describe("GET /api/export/applicants", () => {
   });
 });
 
-describe("GET /api/export/applicants の書き出しの権限", () => {
+describe("POST /api/export/applicants の書き出しの権限", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(iterateApplicantsForExport).mockImplementation(async function* () {});
@@ -58,7 +68,7 @@ describe("GET /api/export/applicants の書き出しの権限", () => {
   it.each(["viewer", "interviewer"])("%s は 403。export の拒否を記録し、データを読まない", async (role) => {
     vi.mocked(getCurrentStaff).mockResolvedValue({ id: "staff-1", role, position_type_access: "both" } as never);
 
-    const res = await GET();
+    const res = await POST(makeRequest());
 
     expect(res.status).toBe(403);
     expect(logPermissionDenied).toHaveBeenCalledWith({
@@ -73,7 +83,7 @@ describe("GET /api/export/applicants の書き出しの権限", () => {
   it.each(["sogo", "gino"] as const)("職種区分 %s の採用担当は、その区分に絞って書き出す", async (access) => {
     vi.mocked(getCurrentStaff).mockResolvedValue({ id: "staff-1", role: "recruiter", position_type_access: access } as never);
 
-    const res = await GET();
+    const res = await POST(makeRequest());
 
     expect(res.status).toBe(200);
     expect(JSON.stringify(vi.mocked(iterateApplicantsForExport).mock.calls[0])).toContain(`"${access}"`);
@@ -81,7 +91,7 @@ describe("GET /api/export/applicants の書き出しの権限", () => {
   });
 });
 
-describe("GET /api/export/applicants の書き出しの中身(分割して流す)", () => {
+describe("POST /api/export/applicants の書き出しの中身(分割して流す)", () => {
   const applicant = (n: number, extra: object = {}) => ({
     last_name: "架空",
     first_name: `n${n}`,
@@ -114,7 +124,7 @@ describe("GET /api/export/applicants の書き出しの中身(分割して流す
 
   it("0件なら BOM 付きの見出しだけ(末尾に改行なし)", async () => {
     batchesOf();
-    expect(await bodyOf(await GET())).toBe(HEADER);
+    expect(await bodyOf(await POST(makeRequest()))).toBe(HEADER);
     expect(logSecurityEvent).not.toHaveBeenCalled();
   });
 
@@ -124,7 +134,7 @@ describe("GET /api/export/applicants の書き出しの中身(分割して流す
       [applicant(3, { first_name: "改\r行" })]
     );
 
-    const lines = (await bodyOf(await GET())).split("\r\n");
+    const lines = (await bodyOf(await POST(makeRequest()))).split("\r\n");
 
     expect(lines).toHaveLength(4);
     expect(lines[0]).toBe(HEADER);
@@ -139,7 +149,7 @@ describe("GET /api/export/applicants の書き出しの中身(分割して流す
   ])("%sで失敗したら、ERROR の data.exported(failure)を残して、本文の読み取りがエラーになる", async (_, batches) => {
     batchesOf(...batches);
 
-    const res = await GET();
+    const res = await POST(makeRequest());
 
     // ヘッダーは先に返っているので、状態コードは 200 のまま、本文が途中でエラーになる
     expect(res.status).toBe(200);
@@ -173,7 +183,7 @@ describe("GET /api/export/applicants の書き出しの中身(分割して流す
       }
     });
 
-    const reader = (await GET()).body!.getReader();
+    const reader = (await POST(makeRequest())).body!.getReader();
     await reader.read();
     await reader.read();
     await reader.cancel();
@@ -181,5 +191,57 @@ describe("GET /api/export/applicants の書き出しの中身(分割して流す
     expect(closed).toBe(true);
     // 先読みは少しだけ(全件を読み進めない)
     expect(reads).toBeLessThanOrEqual(3);
+  });
+});
+
+describe("POST /api/export/applicants の回数の制限", () => {
+  it("超えたら分析の画面に戻して理由を出し、データを読まない", async () => {
+    const { withRateLimit } = await import("@/lib/rate-limit");
+    vi.clearAllMocks();
+    vi.mocked(getCurrentStaff).mockResolvedValue({ id: "staff-1", role: "admin", position_type_access: "both" } as never);
+    vi.mocked(withRateLimit).mockResolvedValueOnce({ ok: false });
+
+    const res = await POST(makeRequest());
+
+    expect(res.status).toBe(303);
+    expect(res.headers.get("location")).toBe("/analytics?export_error=rate_limited");
+    expect(iterateApplicantsForExport).not.toHaveBeenCalled();
+    expect(recordAuditLog).not.toHaveBeenCalled();
+  });
+});
+
+describe("POST /api/export/applicants の別サイトからの要求", () => {
+  const get = (site?: string) => {
+    const init = site ? { headers: { "sec-fetch-site": site } } : {};
+    return POST(makeRequest(init));
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(getCurrentStaff).mockResolvedValue({ id: "staff-1", role: "admin", position_type_access: "both" } as never);
+    vi.mocked(iterateApplicantsForExport).mockImplementation(async function* () {});
+  });
+
+  it("cross-site は 403。回数を使わず、監査ログを書かず、データを読まない。permission.denied（cross_site）は出す", async () => {
+    const { withRateLimit } = await import("@/lib/rate-limit");
+
+    const res = await get("cross-site");
+
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ error: "この画面から書き出してください" });
+    expect(withRateLimit).not.toHaveBeenCalled();
+    expect(recordAuditLog).not.toHaveBeenCalled();
+    expect(iterateApplicantsForExport).not.toHaveBeenCalled();
+    expect(logPermissionDenied).toHaveBeenCalledWith({
+      staffId: "staff-1",
+      permission: "export",
+      reason: "cross_site",
+      targetType: "/api/export/applicants",
+    });
+  });
+
+  it.each(["same-origin", "same-site", "none", undefined])("Sec-Fetch-Site が %s なら書き出す", async (site) => {
+    expect((await get(site)).status).toBe(200);
+    expect(logPermissionDenied).not.toHaveBeenCalled();
   });
 });

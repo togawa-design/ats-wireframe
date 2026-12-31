@@ -3,15 +3,15 @@ import { mockDeep, type DeepMockProxy } from "vitest-mock-extended";
 import type { PrismaClient } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import { getCurrentStaff } from "@/lib/auth";
-import { sendTextMessage } from "@/lib/line/client";
-import { recordAuditLog } from "@/lib/audit-log";
+import { createSurveyJob } from "@/lib/jobs/create";
+import { logPermissionDenied } from "@/lib/security-log";
 import {
   createSurvey,
   deleteSurvey,
   publishSurvey,
   unpublishSurvey,
-  sendSurvey,
-  remindSurvey,
+  startSurveySend,
+  startSurveyRemind,
 } from "./actions";
 
 vi.mock("@/lib/prisma", () => ({
@@ -20,14 +20,16 @@ vi.mock("@/lib/prisma", () => ({
 vi.mock("@/lib/auth", () => ({
   getCurrentStaff: vi.fn(),
 }));
+vi.mock("@/lib/jobs/create", () => ({ createSurveyJob: vi.fn() }));
 vi.mock("@/lib/line/client", () => ({
-  sendTextMessage: vi.fn(),
   describeLineSendError: vi.fn((e: unknown) => (e instanceof Error ? e.message : "LINE送信に失敗しました")),
 }));
 vi.mock("@/lib/audit-log", () => ({
   recordAuditLog: vi.fn(),
 }));
+vi.mock("@/lib/rate-limit", async () => (await import("@/lib/rate-limit.mock")).rateLimitMock());
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
+vi.mock("@/lib/security-log", () => ({ logSecurityEvent: vi.fn(), logPermissionDenied: vi.fn() }));
 
 const prismaMock = prisma as unknown as DeepMockProxy<PrismaClient>;
 const mockStaff = { id: "staff-1", role: "admin" } as never;
@@ -39,6 +41,9 @@ function questionForm(fields: Record<string, string>) {
 }
 
 beforeEach(() => {
+  vi.clearAllMocks();
+  // トランザクションは、同じ偽の prisma で中の処理を呼ぶ
+  prismaMock.$transaction.mockImplementation(((fn: (tx: unknown) => unknown) => fn(prismaMock)) as never);
   vi.mocked(getCurrentStaff).mockResolvedValue(mockStaff);
   process.env.NEXT_PUBLIC_SURVEY_LIFF_ID = "liff-123";
 });
@@ -99,8 +104,22 @@ describe("createSurvey", () => {
 
 describe("deleteSurvey", () => {
   it("削除する", async () => {
+    prismaMock.backgroundJob.findFirst.mockResolvedValue(null);
     await deleteSurvey("survey-1");
     expect(prismaMock.survey.delete).toHaveBeenCalledWith({ where: { id: "survey-1" } });
+  });
+
+  it("送信・リマインドのジョブが動いている間は削除しない", async () => {
+    prismaMock.backgroundJob.findFirst.mockResolvedValue({ id: "job-1" } as never);
+    await deleteSurvey("survey-1");
+    expect(prismaMock.survey.delete).not.toHaveBeenCalled();
+    // ジョブの作成と同じロックを取ってから確かめる
+    expect(prismaMock.$executeRaw).toHaveBeenCalled();
+    expect(prismaMock.backgroundJob.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { type: { in: ["survey_send", "survey_remind"] }, target_id: "survey-1", status: { in: ["queued", "running", "paused"] } },
+      })
+    );
   });
 });
 
@@ -117,14 +136,24 @@ describe("publishSurvey", () => {
 
 describe("unpublishSurvey", () => {
   it("送信済みの相手がいる場合は下書きに戻せない", async () => {
+    prismaMock.backgroundJob.findFirst.mockResolvedValue(null);
     prismaMock.surveyRecipient.count.mockResolvedValue(3);
     const result = await unpublishSurvey("survey-1");
     expect(result).toEqual({ ok: false, error: "送信済みのため下書きには戻せません" });
     expect(prismaMock.survey.update).not.toHaveBeenCalled();
   });
 
+  it("送信のジョブが動いている間は下書きに戻せない", async () => {
+    prismaMock.surveyRecipient.count.mockResolvedValue(0);
+    prismaMock.backgroundJob.findFirst.mockResolvedValue({ id: "job-1" } as never);
+    const result = await unpublishSurvey("survey-1");
+    expect(result).toEqual({ ok: false, error: "送信・リマインドのジョブが終わっていないため、下書きには戻せません" });
+    expect(prismaMock.survey.update).not.toHaveBeenCalled();
+  });
+
   it("送信済みの相手がいなければ下書きに戻せる", async () => {
     prismaMock.surveyRecipient.count.mockResolvedValue(0);
+    prismaMock.backgroundJob.findFirst.mockResolvedValue(null);
     const result = await unpublishSurvey("survey-1");
     expect(result).toEqual({ ok: true });
     expect(prismaMock.survey.update).toHaveBeenCalledWith({
@@ -134,113 +163,108 @@ describe("unpublishSurvey", () => {
   });
 });
 
-describe("sendSurvey", () => {
-  it("アンケートが見つからなければエラー", async () => {
-    prismaMock.survey.findUnique.mockResolvedValue(null);
-    const result = await sendSurvey("survey-1", new FormData());
-    expect(result).toEqual({ ok: false, error: "アンケートが見つかりません" });
-  });
+const SURVEY_ID = "11111111-1111-4111-8111-111111111111";
+const TAG_ID = "22222222-2222-4222-8222-222222222222";
+const KEY = "33333333-3333-4333-8333-333333333333";
 
-  it("下書きの場合はエラー", async () => {
-    prismaMock.survey.findUnique.mockResolvedValue({ status: "draft" } as never);
-    const result = await sendSurvey("survey-1", new FormData());
-    expect(result).toEqual({ ok: false, error: "公開してから送信してください" });
-  });
+function startForm(fields: Record<string, string> = {}) {
+  return questionForm({ idempotency_key: KEY, ...fields });
+}
 
-  it("LIFF IDが未設定の場合はエラー", async () => {
-    delete process.env.NEXT_PUBLIC_SURVEY_LIFF_ID;
-    prismaMock.survey.findUnique.mockResolvedValue({ status: "published", title: "t" } as never);
-    const result = await sendSurvey("survey-1", new FormData());
-    expect(result).toEqual({ ok: false, error: "NEXT_PUBLIC_SURVEY_LIFF_ID が設定されていません" });
-  });
-
-  it("未送信の対象者に送信し、SurveyRecipientを作成する", async () => {
-    prismaMock.survey.findUnique.mockResolvedValue({
-      id: "survey-1",
-      status: "published",
-      title: "満足度調査",
-    } as never);
-    prismaMock.applicant.findMany.mockResolvedValue([
-      { id: "applicant-1", line_user_id: "U1" },
-      { id: "applicant-2", line_user_id: "U2" },
-    ] as never);
-    vi.mocked(sendTextMessage).mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("fail"));
-
-    const result = await sendSurvey("survey-1", new FormData());
-
-    expect(prismaMock.applicant.findMany).toHaveBeenCalledWith({
-      where: {
-        hire_type: "new_grad",
-        line_user_id: { not: null },
-        survey_recipients: { none: { survey_id: "survey-1" } },
-        AND: [{ AND: [] }],
-      },
-      select: { id: true, line_user_id: true },
-    });
-    expect(sendTextMessage).toHaveBeenCalledTimes(2);
-    expect(prismaMock.surveyRecipient.create).toHaveBeenCalledTimes(1);
-    expect(prismaMock.surveyRecipient.create).toHaveBeenCalledWith({
-      data: { survey_id: "survey-1", applicant_id: "applicant-1" },
-    });
-    expect(recordAuditLog).toHaveBeenCalledWith(
-      expect.objectContaining({ staffId: "staff-1", action: "line_send", targetId: "survey-1" })
-    );
-    expect(result).toEqual({ ok: true, successCount: 1, failureCount: 1, total: 2 });
-  });
-});
-
-describe("remindSurvey", () => {
-  it("未回答者だけにリマインドを送る", async () => {
-    prismaMock.survey.findUnique.mockResolvedValue({ id: "survey-1", title: "満足度調査" } as never);
-    prismaMock.surveyRecipient.findMany.mockResolvedValue([
-      { id: "rec-1", applicant: { id: "applicant-1", line_user_id: "U1" } },
-    ] as never);
-
-    const result = await remindSurvey("survey-1");
-
-    expect(prismaMock.surveyRecipient.findMany).toHaveBeenCalledWith({
-      where: {
-        survey_id: "survey-1",
-        applicant: { survey_responses: { none: { survey_id: "survey-1" } }, AND: [{ AND: [] }] },
-      },
-      include: { applicant: { select: { id: true, line_user_id: true } } },
-    });
-    expect(sendTextMessage).toHaveBeenCalledWith("U1", expect.stringContaining("リマインド"));
-    expect(prismaMock.surveyRecipient.update).toHaveBeenCalledWith({
-      where: { id: "rec-1" },
-      data: { reminded_at: expect.any(Date) },
-    });
-    expect(result).toEqual({ ok: true, successCount: 1, failureCount: 0, total: 1 });
-  });
-});
-
-describe("アンケートの送信・リマインドの送信先の絞り込み", () => {
-  const restricted = { id: "staff-1", role: "recruiter", position_type_access: "gino" } as never;
-  const condition = { AND: [{ OR: [{ position_type: "gino" }, { position_type: null }] }] };
-
+describe("startSurveySend / startSurveyRemind（ジョブを作るだけで、ここでは送らない）", () => {
   beforeEach(() => {
-    vi.mocked(getCurrentStaff).mockResolvedValue(restricted);
-    prismaMock.survey.findUnique.mockResolvedValue({ id: "survey-1", status: "published", title: "t" } as never);
+    prismaMock.survey.findUnique.mockResolvedValue({ title: "満足度調査", status: "published" } as never);
+    vi.mocked(createSurveyJob).mockResolvedValue({ ok: true, jobId: "job-1" });
   });
 
-  it("送信は、見てよい応募者だけ", async () => {
-    prismaMock.applicant.findMany.mockResolvedValue([]);
-    await sendSurvey("survey-1", new FormData());
-    expect(prismaMock.applicant.findMany).toHaveBeenLastCalledWith(
-      expect.objectContaining({ where: expect.objectContaining({ AND: [condition] }) })
+  it("送信は、作成時のタイトルと LIFF のリンクで本文を作り、タグと操作の ID を渡す", async () => {
+    const result = await startSurveySend(SURVEY_ID, startForm({ tag_id: TAG_ID }));
+    expect(result).toEqual({ ok: true, jobId: "job-1" });
+    expect(createSurveyJob).toHaveBeenCalledWith(
+      mockStaff,
+      "survey_send",
+      {
+        surveyId: SURVEY_ID,
+        text: `アンケート「満足度調査」にご協力ください。\nhttps://liff.line.me/liff-123?surveyId=${SURVEY_ID}`,
+        tagId: TAG_ID,
+      },
+      KEY
     );
   });
 
-  it("リマインドは、見てよい未回答者だけ", async () => {
-    prismaMock.surveyRecipient.findMany.mockResolvedValue([]);
-    await remindSurvey("survey-1");
-    expect(prismaMock.surveyRecipient.findMany).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        where: {
-          survey_id: "survey-1",
-          applicant: { survey_responses: { none: { survey_id: "survey-1" } }, AND: [condition] },
-        },
-      })
+  it("リマインドは【リマインド】の本文で、タグは使わない", async () => {
+    const result = await startSurveyRemind(SURVEY_ID, startForm({ tag_id: TAG_ID }));
+    expect(result).toEqual({ ok: true, jobId: "job-1" });
+    expect(createSurveyJob).toHaveBeenCalledWith(
+      mockStaff,
+      "survey_remind",
+      {
+        surveyId: SURVEY_ID,
+        text: `【リマインド】アンケート「満足度調査」にまだご回答いただいていません。\nhttps://liff.line.me/liff-123?surveyId=${SURVEY_ID}`,
+        tagId: null,
+      },
+      KEY
     );
+  });
+
+  it("LINE を送れない権限なら、記録してジョブを作らない", async () => {
+    vi.mocked(getCurrentStaff).mockResolvedValue({ id: "staff-2", role: "interviewer" } as never);
+    const result = await startSurveySend(SURVEY_ID, startForm());
+    expect(result).toEqual({ ok: false, error: "LINE を送信する権限がありません" });
+    expect(logPermissionDenied).toHaveBeenCalled();
+    expect(createSurveyJob).not.toHaveBeenCalled();
+  });
+
+  it("アンケートが無ければエラー", async () => {
+    prismaMock.survey.findUnique.mockResolvedValue(null);
+    expect(await startSurveySend(SURVEY_ID, startForm())).toEqual({ ok: false, error: "アンケートが見つかりません" });
+    expect(createSurveyJob).not.toHaveBeenCalled();
+  });
+
+  it("下書きは送信もリマインドもしない", async () => {
+    prismaMock.survey.findUnique.mockResolvedValue({ title: "t", status: "draft" } as never);
+    expect(await startSurveySend(SURVEY_ID, startForm())).toEqual({ ok: false, error: "公開してから送信してください" });
+    expect(await startSurveyRemind(SURVEY_ID, startForm())).toEqual({ ok: false, error: "公開中のアンケートだけリマインドできます" });
+    expect(createSurveyJob).not.toHaveBeenCalled();
+  });
+
+  it("LIFF ID が未設定ならエラー", async () => {
+    delete process.env.NEXT_PUBLIC_SURVEY_LIFF_ID;
+    const result = await startSurveySend(SURVEY_ID, startForm());
+    expect(result).toEqual({ ok: false, error: "NEXT_PUBLIC_SURVEY_LIFF_ID が設定されていません" });
+    expect(createSurveyJob).not.toHaveBeenCalled();
+  });
+
+  it("操作の ID・タグ・アンケートの ID の形が違えば作らない", async () => {
+    expect((await startSurveySend(SURVEY_ID, questionForm({}))).ok).toBe(false);
+    expect((await startSurveySend(SURVEY_ID, startForm({ tag_id: "x" }))).ok).toBe(false);
+    expect((await startSurveySend("not-a-uuid", startForm())).ok).toBe(false);
+    expect(createSurveyJob).not.toHaveBeenCalled();
+  });
+
+  it("同じアンケートの送信が動いていたら、そのジョブを返す", async () => {
+    vi.mocked(createSurveyJob).mockResolvedValue({ ok: false, reason: "running", jobId: "job-9" });
+    prismaMock.backgroundJob.findUnique.mockResolvedValue({ type: "survey_send", created_by: "staff-1" } as never);
+    const result = await startSurveySend(SURVEY_ID, startForm());
+    expect(result).toEqual({ ok: false, error: "このアンケートの送信が、まだ終わっていません", runningJobId: "job-9" });
+  });
+
+  it("動いているのが見られないジョブ（範囲の限られた人から見た、ほかの担当者のジョブ）なら、ID を返さない", async () => {
+    vi.mocked(getCurrentStaff).mockResolvedValue({ id: "staff-3", role: "recruiter", position_type_access: "sogo" } as never);
+    vi.mocked(createSurveyJob).mockResolvedValue({ ok: false, reason: "running", jobId: "job-9" });
+    prismaMock.backgroundJob.findUnique.mockResolvedValue({ type: "survey_send", created_by: "staff-1" } as never);
+    const result = await startSurveySend(SURVEY_ID, startForm());
+    expect(result.ok).toBe(false);
+    expect(result).not.toHaveProperty("runningJobId");
+  });
+
+  it("送れる相手がいない・回数の制限は、その旨を返す", async () => {
+    vi.mocked(createSurveyJob).mockResolvedValue({ ok: false, reason: "no_recipients" });
+    const none = await startSurveyRemind(SURVEY_ID, startForm());
+    expect(none.ok).toBe(false);
+    expect(!none.ok && none.error).toContain("リマインドできる相手がいません");
+    vi.mocked(createSurveyJob).mockResolvedValue({ ok: false, reason: "rate_limited" });
+    const limited = await startSurveySend(SURVEY_ID, startForm());
+    expect(limited).toEqual({ ok: false, error: "短い間に続けて送信しています" });
   });
 });

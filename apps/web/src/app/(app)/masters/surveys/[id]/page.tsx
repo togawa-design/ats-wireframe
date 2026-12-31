@@ -17,11 +17,13 @@ import { isUuid } from "@/lib/uuid";
 import { PageNav } from "@/components/page-nav";
 import { cursorArgs, pageHref, parseCursor, splitPage } from "@/lib/pagination";
 import type { Prisma } from "@/generated/prisma/client";
+import { choiceCountKey, countSurveyChoices } from "@/lib/survey-choice-counts";
+import { SURVEY_JOB_TYPES } from "@/lib/jobs/line-job-types";
+import { jobTypeLabel } from "@/lib/jobs/labels";
+import { canAccessBroadcastJob } from "@/lib/jobs/broadcast-access";
 
 /** 未回答の人の名前は、この人数まで出す（残りは人数だけ） */
 const UNRESPONDED_NAMES = 50;
-/** 選択肢ごとの件数を同時に数える数 */
-const CHOICE_COUNT_CONCURRENCY = 4;
 
 type Answer = { questionId: string; value: unknown };
 
@@ -40,34 +42,14 @@ export default async function SurveyDetailPage({ params, searchParams }: PagePro
   // 回答・送信先は、自分が見てよい応募者の分だけ（職種区分・面接官の担当）
   const visible = accessibleApplicantWhere(staff);
   const responseWhere: Prisma.SurveyResponseWhereInput = { survey_id: id, applicant: visible };
+  // 送信・未回答は、LINE が受け付けた相手だけ（送信中・届いたか分からない相手は数えない。ADR-0003）
   const unrespondedWhere: Prisma.SurveyRecipientWhereInput = {
     survey_id: id,
+    status: "sent",
     applicant: { AND: [visible, { survey_responses: { none: { survey_id: id } } }] },
   };
-  // 選択式の集計は、選択肢ごとに DB で数える（回答を全件読まない）。
-  // 回答は [{questionId, value}] の配列なので、jsonb の包含（@>）で「その質問にその選択肢を選んだ」を表す
-  const choiceQuestions = questions.filter((q) => q.type !== "text");
-  // 選択肢が多くても DB の接続を使い切らないよう、同時に数えるのは CHOICE_COUNT_CONCURRENCY 個まで
-  const choiceTargets = choiceQuestions.flatMap((q) => (q.options ?? []).map((option) => ({ q, option })));
-  const choiceCountsPromise = (async () => {
-    const results: (readonly [string, number])[] = [];
-    for (let i = 0; i < choiceTargets.length; i += CHOICE_COUNT_CONCURRENCY) {
-      const chunk = choiceTargets.slice(i, i + CHOICE_COUNT_CONCURRENCY);
-      results.push(
-        ...(await Promise.all(
-          chunk.map(async ({ q, option }) => {
-            // 単一選択は値そのもの、複数選択は値の配列に入っているか
-            const value = q.type === "multi_choice" ? [option] : option;
-            const count = await prisma.surveyResponse.count({
-              where: { ...responseWhere, answers: { array_contains: [{ questionId: q.id, value }] } },
-            });
-            return [`${q.id}\u0000${option}`, count] as const;
-          })
-        ))
-      );
-    }
-    return results;
-  })();
+  // 選択式の集計は、DB で質問・選択肢ごとにまとめて数える（回答を全件読まない）
+  const choiceCountsPromise = countSurveyChoices(id, staff, questions);
   // 自由記述は、新しい回答から 50 件ずつ
   const requestedCursor = parseCursor(query);
   const cursor =
@@ -76,10 +58,10 @@ export default async function SurveyDetailPage({ params, searchParams }: PagePro
       : undefined;
   const hasTextQuestion = questions.some((q) => q.type === "text");
 
-  const [tags, recipientCount, responseCount, unrespondedCount, unrespondedSample, textRows, choiceCounts] =
+  const [tags, recipientCount, responseCount, unrespondedCount, unrespondedSample, textRows, choiceCounts, activeJob] =
     await Promise.all([
       prisma.tag.findMany({ orderBy: { name: "asc" } }),
-      prisma.surveyRecipient.count({ where: { survey_id: id, applicant: visible } }),
+      prisma.surveyRecipient.count({ where: { survey_id: id, status: "sent", applicant: visible } }),
       prisma.surveyResponse.count({ where: responseWhere }),
       prisma.surveyRecipient.count({ where: unrespondedWhere }),
       prisma.surveyRecipient.findMany({
@@ -97,11 +79,21 @@ export default async function SurveyDetailPage({ params, searchParams }: PagePro
           })
         : Promise.resolve([]),
       choiceCountsPromise,
+      // 動いている送信・リマインド（あれば進み具合へのリンクを出し、削除の操作は出さない）
+      prisma.backgroundJob.findFirst({
+        where: { type: { in: [...SURVEY_JOB_TYPES] }, target_id: id, status: { in: ["queued", "running", "paused"] } },
+        select: { id: true, type: true, status: true, created_by: true },
+        orderBy: { created_at: "desc" },
+      }),
     ]);
-  const countOf = new Map(choiceCounts);
   const { items: textResponses, nextCursor } = splitPage(textRows);
+  // 前の検証のない回答に形の崩れたものがあっても、画面が落ちないようにする
   const answerOf = (answers: unknown, questionId: string) =>
-    (answers as Answer[]).find((a) => a.questionId === questionId);
+    Array.isArray(answers)
+      ? (answers as unknown[]).find(
+          (a): a is Answer => typeof a === "object" && a !== null && (a as Answer).questionId === questionId
+        )
+      : undefined;
   const pageParams = {};
 
   return (
@@ -136,6 +128,20 @@ export default async function SurveyDetailPage({ params, searchParams }: PagePro
           </ol>
         </CardContent>
       </Card>
+
+      {canEdit && activeJob && (
+        <p role="status" className="rounded-md border border-border bg-card px-4 py-3 text-sm">
+          {jobTypeLabel(activeJob.type, undefined)}が{activeJob.status === "paused" ? "一時停止しています" : "動いています"}。
+          終わるか取り消すまで、削除と下書きに戻す操作はできません。{" "}
+          {canAccessBroadcastJob(staff, activeJob) ? (
+            <Link href={`/jobs/${activeJob.id}`} className="inline-block py-3 text-primary underline underline-offset-4">
+              進み具合を見る
+            </Link>
+          ) : (
+            "ほかの担当者の送信です。分からないときは管理者に確認してください。"
+          )}
+        </p>
+      )}
 
       {canEdit && (
         <Card className="border-border">
@@ -178,7 +184,7 @@ export default async function SurveyDetailPage({ params, searchParams }: PagePro
                 <ul className="mt-1 flex flex-col gap-1 text-sm text-muted-foreground">
                   {(q.options ?? []).map((option) => (
                     <li key={option}>
-                      {option}: {(countOf.get(`${q.id}\u0000${option}`) ?? 0).toLocaleString()}件
+                      {option}: {(choiceCounts.get(choiceCountKey(q.id, option)) ?? 0).toLocaleString()}件
                     </li>
                   ))}
                 </ul>
@@ -246,7 +252,7 @@ export default async function SurveyDetailPage({ params, searchParams }: PagePro
         </CardContent>
       </Card>
 
-      {canEdit && (
+      {canEdit && !activeJob && (
         <div>
           <DeleteButton id={survey.id} action={deleteSurvey} confirmText="このアンケートを削除しますか?" />
         </div>

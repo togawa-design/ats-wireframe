@@ -10,6 +10,7 @@ import { publicAppOrigin } from "@/lib/public-origin";
 import { APPLICANT_ACCESS_DENIED, canAccessApplicant } from "@/lib/applicant-access";
 import { logPermissionDenied } from "@/lib/security-log";
 import { isUuid } from "@/lib/uuid";
+import { RATE_LIMIT_MESSAGE, RATE_RULES, withRateLimit } from "@/lib/rate-limit";
 
 const MAX_IMAGE_SIZE_BYTES = 10 * 1024 * 1024; // LINE画像メッセージの上限
 
@@ -52,14 +53,27 @@ export async function sendApplicantLineMessage(
 
   const text = String(formData.get("text") ?? "").trim();
   const file = formData.get("file");
-
-  if (file instanceof File && file.size > 0) {
+  const isImage = file instanceof File && file.size > 0;
+  if (isImage) {
     if (file.size > MAX_IMAGE_SIZE_BYTES) {
       return { ok: false, error: "画像サイズは10MB以下にしてください" };
     }
     if (file.type !== "image/jpeg") {
       return { ok: false, error: "JPG画像を選択してください" };
     }
+  } else if (!text) {
+    return { ok: false, error: "メッセージを入力するか、画像を選択してください" };
+  }
+
+  // 回数の制限を確かめ、送る前に監査ログを書く（誰が誰に送ったかを残す。本文はログに入れない）
+  const started = await withRateLimit(staff, RATE_RULES.lineDirect, async () => null, () => ({
+    targetType: "Applicant",
+    targetId: applicantId,
+    afterValue: { kind: isImage ? "image" : "text" },
+  }));
+  if (!started.ok) return { ok: false, error: RATE_LIMIT_MESSAGE.line_direct };
+
+  if (isImage) {
 
     const buffer = Buffer.from(await file.arrayBuffer());
     const name = await uploadOutboundLineImage(buffer, file.type);
@@ -78,8 +92,6 @@ export async function sendApplicantLineMessage(
       },
     });
   } else {
-    if (!text) return { ok: false, error: "メッセージを入力するか、画像を選択してください" };
-
     try {
       await sendTextMessage(applicant.line_user_id, text);
     } catch (e) {

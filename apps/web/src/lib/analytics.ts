@@ -180,7 +180,7 @@ function offerWhere(filters: AnalyticsFilters): Prisma.SelectionWhereInput {
 /**
  * FR052: 内定者・承諾者一覧(現在のステージがoffer/acceptanceの応募者)。
  * page を渡すと 50 件ずつのページ送りにする（画面用。cursor は今の条件で見られる行のものだけを使う）。
- * CSV の書き出しは page なしで全件。
+ * CSV の書き出しは iterateOfferAndAcceptanceSelections（塊ごとに読む）。
  */
 export async function getOfferAndAcceptanceSelections(
   filters: AnalyticsFilters = {},
@@ -197,9 +197,58 @@ export async function getOfferAndAcceptanceSelections(
   });
 }
 
-/** FR052: 内定者・承諾者の人数。 */
-export async function countOfferAndAcceptanceSelections(filters: AnalyticsFilters = {}) {
-  return prisma.selection.count({ where: offerWhere(filters) });
+const OFFER_EXPORT_INCLUDE = {
+  applicant: { include: { school: true } },
+  current_stage: true,
+  assignee: true,
+} as const;
+
+/**
+ * FR052: 内定者・承諾者の CSV 用に、batchSize 件ずつ選考の作成日時・id の新しい順で返す。
+ * 選考の作成日時は応募者の登録と同時（既存の行は応募者の登録日時で埋めた）なので、画面の一覧とほぼ同じ順になる。
+ * 応募者の登録日時で並べると、塊ごとに応募者の表をまたいで並べ直すことになり、件数とともに 1 塊の時間が延びるため、
+ * 索引（selection_created_idx）のある選考の作成日時で並べる。
+ * 続きは行の値で指定する（cursor の行が書き出し中に消えても、続きが欠けないように）。
+ */
+export async function* iterateOfferAndAcceptanceSelections(filters: AnalyticsFilters = {}, batchSize = 1000) {
+  const where = offerWhere(filters);
+  let last: { created_at: Date; id: string } | undefined;
+  for (;;) {
+    const batch = await prisma.selection.findMany({
+      where: {
+        AND: [
+          where,
+          ...(last
+            ? [
+                {
+                  OR: [
+                    { created_at: { lt: last.created_at } },
+                    { created_at: last.created_at, id: { lt: last.id } },
+                  ],
+                },
+              ]
+            : []),
+        ],
+      },
+      include: OFFER_EXPORT_INCLUDE,
+      orderBy: [{ created_at: "desc" }, { id: "desc" }],
+      take: batchSize,
+    });
+    if (batch.length > 0) yield batch;
+    if (batch.length < batchSize) return;
+    const tail = batch[batch.length - 1];
+    last = { created_at: tail.created_at, id: tail.id };
+  }
+}
+
+/** FR052: 内定者・承諾者の人数。take を渡すと、その件数で数えるのをやめる（しきいを超えたかだけを見るとき）。 */
+export async function countOfferAndAcceptanceSelections(filters: AnalyticsFilters = {}, take?: number) {
+  return prisma.selection.count({ where: offerWhere(filters), ...(take ? { take } : {}) });
+}
+
+/** FR053: 書き出しの対象の応募者の人数。take を渡すと、その件数で数えるのをやめる。 */
+export async function countApplicantsForExport(positionType: PositionType | null = null, take?: number) {
+  return prisma.applicant.count({ where: applicantWhere({ positionType }), ...(take ? { take } : {}) });
 }
 
 /**

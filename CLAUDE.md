@@ -21,6 +21,7 @@ ATS（採用管理システム）の設計ドキュメント（HTML、GitHub Pag
 - 媒体 RPA の Cloud Scheduler を再開する前に kanshi に知らせる（再開に合わせて、kanshi が媒体の監視の失敗のアラートを足すため）
 - 本番の IAM・公開設定・Rules・課金設定の変更は、事前に「何を・なぜ・戻し方」を提示して小川さんの承認を得る。権限付与や組織ポリシーの変更は、小川さんが実行する
 - kanshi の日次点検（Slack の `[設定点検]`）で指摘を受けた項目は、対応状況を kanshi に渡す（台帳への反映は kanshi が行う）
+- セッションを始めたら、open なラベル `kanshi` の Issue を確認する（このリポジトリの Issue と、togawa-design/kanshi の Issue のうち ats 宛てのもの）
 - 秘密情報（トークン・鍵・Webhook URL・パスワード）は、CLAUDE.md・md・チャット・コミットに平文で書かない。保管は Secret Manager 等
 - バックアップ整備の依頼: `kanshi/handoffs/backup-request.md` §4（Cloud SQL の自動バックアップ・PITR・削除保護）
 

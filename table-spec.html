@@ -212,6 +212,16 @@
           <div class="toc-item-jp">監査ログ</div>
           <div class="toc-item-cols">9 columns</div>
         </div>
+        <div class="toc-item toc-a" onclick="goTab('tab-a')">
+          <div class="toc-item-name">BackgroundJob <span class="badge badge-new">NEW</span></div>
+          <div class="toc-item-jp">裏で動かす処理</div>
+          <div class="toc-item-cols">26 columns</div>
+        </div>
+        <div class="toc-item toc-a" onclick="goTab('tab-a')">
+          <div class="toc-item-name">JobRecipient <span class="badge badge-new">NEW</span></div>
+          <div class="toc-item-jp">一斉送信の送信先</div>
+          <div class="toc-item-cols">11 columns</div>
+        </div>
         <!-- Group B -->
         <div class="toc-item toc-b" onclick="goTab('tab-b')">
           <div class="toc-item-name">Applicant</div>
@@ -410,8 +420,8 @@
         <tbody>
           <tr>
             <td><strong style="color:#37474f;">A. 認証・ログ</strong></td>
-            <td>Staff / StaffSession / AuditLog / StaffColumnPreference（4）</td>
-            <td>Google OAuthによるスタッフ認証・セッション・操作監査・一覧列設定</td>
+            <td>Staff / StaffSession / AuditLog / StaffColumnPreference / BackgroundJob / JobRecipient（6）</td>
+            <td>Google OAuthによるスタッフ認証・セッション・操作監査・一覧列設定・裏で動かす処理と一斉送信の送信先（2026-12-31 追加）</td>
             <td>StaffColumnPreferenceを新規追加（応募者一覧の表示列カスタマイズ）</td>
           </tr>
           <tr>
@@ -629,6 +639,90 @@
           <tr><td><code>audit_target_idx</code></td><td>target_type, target_id</td><td>BTREE</td><td>特定レコードの操作履歴</td></tr>
         </tbody>
       </table>
+    </div>
+
+    <!-- BackgroundJob -->
+    <div class="section group-a">
+      <div class="tbl-header">
+        <div class="tbl-icon">⏳</div>
+        <div>
+          <div class="tbl-name">BackgroundJob <span class="badge badge-new">NEW</span></div>
+          <div class="tbl-jp">裏で動かす処理（ADR-0003。2026-12-31 追加）</div>
+        </div>
+        <div class="tbl-count">26 columns</div>
+      </div>
+      <table>
+        <thead>
+          <tr><th class="col-col">カラム名</th><th class="col-type">型</th><th class="col-null">NULL</th><th class="col-default">デフォルト</th><th>制約・説明</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>id</code></td><td>UUID</td><td>NO</td><td>gen_random_uuid()</td><td><span class="badge badge-pk">PK</span></td></tr>
+          <tr><td><code>type</code></td><td>background_job_type</td><td>NO</td><td>—</td><td><span class="badge badge-enum">ENUM</span> 'export_applicants' / 'export_offers' / 'line_broadcast'（LINE の一斉送信） / 'survey_send'（アンケートの送信） / 'survey_remind'（アンケートのリマインド）。アンケートの 2 つは target_id がアンケートで、動いているジョブはアンケートと種類ごとに 1 つ</td></tr>
+          <tr><td><code>status</code></td><td>background_job_status</td><td>NO</td><td>'queued'</td><td><span class="badge badge-enum">ENUM</span> 'queued' / 'running' / 'paused' / 'completed' / 'failed' / 'cancelled'</td></tr>
+          <tr><td><code>created_by</code></td><td>UUID</td><td>NO</td><td>—</td><td><span class="badge badge-fk">FK</span> → <span class="fk-ref">Staff.id</span>。頼んだ人（実行のたびに権限を読み直す）</td></tr>
+          <tr><td><code>idempotency_key</code></td><td>UUID</td><td>NO</td><td>—</td><td>画面の操作の ID。(created_by, idempotency_key) が一意で、同じ操作の二重の送信でジョブを 2 つ作らない</td></tr>
+          <tr><td><code>target_id</code></td><td>UUID</td><td>YES</td><td>NULL</td><td>操作の対象（アンケートなど）。書き出しは NULL</td></tr>
+          <tr><td><code>params</code></td><td>JSONB</td><td>NO</td><td>'{}'</td><td>条件（内定者の CSV の集計期間など）。個人情報を入れない</td></tr>
+          <tr><td><code>scope</code></td><td>JSONB</td><td>NO</td><td>'{}'</td><td>作成時の見てよい範囲（職種区分）。実行・ダウンロードのたびに今の範囲と比べ、違えば止める</td></tr>
+          <tr><td><code>total</code> / <code>succeeded</code> / <code>failed</code> / <code>unknown</code> / <code>skipped</code></td><td>INTEGER</td><td>NO</td><td>0</td><td>件数（書き出しは total と succeeded に行数）</td></tr>
+          <tr><td><code>prepare_cursor</code></td><td>JSONB</td><td>YES</td><td>NULL</td><td>準備の続きの位置（LINE の送信で使う）</td></tr>
+          <tr><td><code>next_seq</code></td><td>INTEGER</td><td>NO</td><td>0</td><td>次の一歩の通し番号。タスクの番号と違えば何もしない（重複した配信を止める）</td></tr>
+          <tr><td><code>attempts</code></td><td>INTEGER</td><td>NO</td><td>0</td><td>失敗・積み直しの回数。上限（5）で failed。一斉送信は送信が進むたびに 0 に戻す</td></tr>
+          <tr><td><code>lease_token</code> / <code>lease_until</code></td><td>UUID / TIMESTAMP</td><td>YES</td><td>NULL</td><td>占有。取った呼び出しだけが進め、結果の書き込みも占有を条件にする</td></tr>
+          <tr><td><code>pause_reason</code></td><td>VARCHAR(50)</td><td>YES</td><td>NULL</td><td>止まった・失敗した理由（短い分類。例外の文は入れない）</td></tr>
+          <tr><td><code>file_path</code></td><td>VARCHAR(200)</td><td>YES</td><td>NULL</td><td>書き出しのファイルのパス（専用のバケットの <code>exports/&lt;id&gt;.csv</code>）。期限切れ・応募者の削除で消したら NULL</td></tr>
+          <tr><td><code>expires_at</code></td><td>TIMESTAMP</td><td>YES</td><td>NULL</td><td>書き出しのファイルの期限（完了から 24 時間）。過ぎたらダウンロードを拒否</td></tr>
+          <tr><td><code>created_at</code> / <code>updated_at</code> / <code>started_at</code> / <code>finished_at</code></td><td>TIMESTAMP</td><td>—</td><td>—</td><td>各時刻</td></tr>
+          <tr><td><code>paused_at</code></td><td>TIMESTAMP</td><td>YES</td><td>NULL</td><td>一時停止した時刻（一斉送信）。一時停止のまま 30 日を超えたら取り消す。操作で updated_at が進んでも延ばさない（2026-12-31 追加）</td></tr>
+        </tbody>
+      </table>
+      <table class="idx-table" style="margin-top:12px;">
+        <thead><tr><th style="width:200px;">インデックス</th><th>カラム</th><th>種類</th><th>用途</th></tr></thead>
+        <tbody>
+          <tr><td><code>background_job_idempotency_key</code></td><td>created_by, idempotency_key</td><td>UNIQUE</td><td>同じ操作の二重の送信</td></tr>
+          <tr><td><code>background_job_creator_idx</code></td><td>created_by, created_at DESC</td><td>BTREE</td><td>自分が頼んだ処理の一覧（50 件ずつ）</td></tr>
+          <tr><td><code>background_job_status_idx</code></td><td>status, updated_at</td><td>BTREE</td><td>掃除役が止まった処理を探す</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <!-- JobRecipient -->
+    <div class="section group-a">
+      <div class="tbl-header">
+        <div class="tbl-icon">📨</div>
+        <div>
+          <div class="tbl-name">JobRecipient <span class="badge badge-new">NEW</span></div>
+          <div class="tbl-jp">一斉送信の送信先 1 人ごとの状態（ADR-0003。2026-12-31 追加）</div>
+        </div>
+        <div class="tbl-count">11 columns</div>
+      </div>
+      <table>
+        <thead>
+          <tr><th class="col-col">カラム名</th><th class="col-type">型</th><th class="col-null">NULL</th><th class="col-default">デフォルト</th><th>制約・説明</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>id</code></td><td>UUID</td><td>NO</td><td>gen_random_uuid()</td><td><span class="badge badge-pk">PK</span></td></tr>
+          <tr><td><code>job_id</code></td><td>UUID</td><td>NO</td><td>—</td><td><span class="badge badge-fk">FK</span> → <span class="fk-ref">BackgroundJob.id</span> ON DELETE CASCADE</td></tr>
+          <tr><td><code>applicant_id</code></td><td>UUID</td><td>NO</td><td>—</td><td><span class="badge badge-fk">FK</span> → <span class="fk-ref">Applicant.id</span> ON DELETE CASCADE（応募者を消したら行も消す）</td></tr>
+          <tr><td><code>status</code></td><td>job_recipient_status</td><td>NO</td><td>'pending'</td><td><span class="badge badge-enum">ENUM</span> 'pending'（未送信）/ 'sending'（送ったかもしれない）/ 'sent'（LINE が受け付けた）/ 'failed' / 'unknown'（届いたか分からない。自動では送り直さない）/ 'skipped'（送らなかった）</td></tr>
+          <tr><td><code>batch_size</code></td><td>INTEGER</td><td>YES</td><td>NULL</td><td>同じリトライキーで送ったまとまりの人数。送り直すときに、まとまりが変わっていないかを確かめる</td></tr>
+          <tr><td><code>retry_key</code></td><td>UUID</td><td>YES</td><td>NULL</td><td>LINE の X-Line-Retry-Key。LINE を呼ぶ前に書く（24 時間有効。23 時間を超えたら要確認にする）</td></tr>
+          <tr><td><code>sent_to</code></td><td>VARCHAR(50)</td><td>YES</td><td>NULL</td><td>送ったときの LINE の ID（同じ宛先で送り直すため）</td></tr>
+          <tr><td><code>content</code></td><td>TEXT</td><td>YES</td><td>NULL</td><td>差し込みのある本文（push のときだけ。同じ本文で送り直すため）</td></tr>
+          <tr><td><code>first_attempted_at</code></td><td>TIMESTAMP</td><td>YES</td><td>NULL</td><td>初めて送った時刻</td></tr>
+          <tr><td><code>error_code</code></td><td>VARCHAR(50)</td><td>YES</td><td>NULL</td><td>失敗・要確認・対象外の理由（短い分類。LINE の応答の本文は入れない）</td></tr>
+          <tr><td><code>updated_at</code></td><td>TIMESTAMP</td><td>NO</td><td>—</td><td></td></tr>
+        </tbody>
+      </table>
+      <table class="idx-table" style="margin-top:12px;">
+        <thead><tr><th style="width:240px;">インデックス</th><th>カラム</th><th>種類</th><th>用途</th></tr></thead>
+        <tbody>
+          <tr><td><code>job_recipient_job_applicant_key</code></td><td>job_id, applicant_id</td><td>UNIQUE</td><td>1 回の一斉送信で同じ相手を 2 行にしない（準備のやり直しで重複しない）</td></tr>
+          <tr><td><code>job_recipient_status_idx</code></td><td>job_id, status, id</td><td>BTREE</td><td>次に送る相手・失敗と要確認の一覧（50 人ずつ）</td></tr>
+          <tr><td><code>job_recipient_applicant_idx</code></td><td>applicant_id</td><td>BTREE</td><td>応募者の削除（外部キー）</td></tr>
+        </tbody>
+      </table>
+      <div class="info-box" style="margin-top:12px;">本文と LINE の ID を持つので、ジョブが終わってから 30 日で掃除役が消す（ジョブの行と件数は残す）。一時停止のまま 30 日を超えたジョブは取り消す。</div>
     </div>
 
     <!-- StaffColumnPreference -->
@@ -1294,6 +1388,31 @@
       </div>
     </div>
 
+    <!-- SurveyRecipient -->
+    <div class="section group-e">
+      <div class="tbl-header">
+        <div class="tbl-icon">📨</div>
+        <div>
+          <div class="tbl-name">SurveyRecipient</div>
+          <div class="tbl-jp">アンケートの送信先（台帳）</div>
+        </div>
+        <div class="tbl-count">8 columns</div>
+      </div>
+      <table>
+        <thead><tr><th class="col-col">カラム名</th><th class="col-type">型</th><th class="col-null">NULL</th><th>制約・説明</th></tr></thead>
+        <tbody>
+          <tr><td><code>id</code></td><td>UUID</td><td>NO</td><td><span class="badge badge-pk">PK</span></td></tr>
+          <tr><td><code>survey_id</code></td><td>UUID</td><td>NO</td><td><span class="badge badge-fk">FK</span> → <span class="fk-ref">Survey.id</span> ON DELETE CASCADE。(survey_id, applicant_id) が一意</td></tr>
+          <tr><td><code>applicant_id</code></td><td>UUID</td><td>NO</td><td><span class="badge badge-fk">FK</span> → <span class="fk-ref">Applicant.id</span> ON DELETE CASCADE</td></tr>
+          <tr><td><code>sent_at</code></td><td>TIMESTAMP</td><td>NO</td><td>送信のジョブがこの相手を確保した時刻（送る直前。送り直しで確保し直すと更新される）。リマインドは、ここから 1 時間たった相手だけ</td></tr>
+          <tr><td><code>reminded_at</code></td><td>TIMESTAMP</td><td>YES</td><td>最後にリマインドした時刻。リマインドのジョブが送る前に書いて相手を確保し、送れなかったら NULL に戻す</td></tr>
+          <tr><td><code>reminded_job_id</code></td><td>UUID</td><td>YES</td><td>reminded_at を書いたリマインドのジョブ。送れなかったときは、このジョブが書いた印だけを消す（後の別のジョブの印を消さない）</td></tr>
+          <tr><td><code>status</code></td><td>survey_recipient_status</td><td>NO</td><td><span class="badge badge-enum">ENUM</span> 'sending'（送信中） / 'sent'（LINE が受け付けた） / 'unknown'（届いたか分からない）。DEFAULT 'sent'（ジョブより前の行）。受け付けられなかった相手の行は消し、次の送信の対象に戻す。送信数・未回答・リマインドは 'sent' だけを数える</td></tr>
+          <tr><td><code>job_id</code></td><td>UUID</td><td>YES</td><td><span class="badge badge-fk">FK</span> → <span class="fk-ref">BackgroundJob.id</span> ON DELETE SET NULL。送ったジョブ（ADR-0003）。索引 survey_recipient_job_idx。ジョブの明細（JobRecipient）を 30 日で消しても、この行は残る</td></tr>
+        </tbody>
+      </table>
+    </div>
+
     <!-- SurveyResponse / SurveyResponseItem -->
     <div class="two-col">
       <div class="section group-e">
@@ -1314,7 +1433,13 @@
             <tr><td><code>submitted_at</code></td><td>TIMESTAMP</td><td>NO</td><td>DEFAULT CURRENT_TIMESTAMP</td></tr>
           </tbody>
         </table>
-        <div class="info-box" style="margin-top:10px;">個別回答明細はSurveyResponseItemで管理。（旧: answers JSONB カラムは廃止）</div>
+        <table class="idx-table" style="margin-top:12px;">
+          <thead><tr><th style="width:200px;">インデックス</th><th>カラム</th><th>種類</th><th>用途</th></tr></thead>
+          <tbody>
+            <tr><td><code>survey_response_submitted_idx</code></td><td>survey_id, submitted_at DESC, id DESC</td><td>BTREE</td><td>アンケートの詳細で、自由記述を新しい回答から 50 名分ずつ</td></tr>
+          </tbody>
+        </table>
+        <div class="info-box" style="margin-top:10px;">個別回答明細はSurveyResponseItemで管理。（旧: answers JSONB カラムは廃止）<br>PoC（<code>apps/web</code>）は今も回答を <code>answers</code>（JSONB、<code>[{questionId, value}]</code>）にまとめて持ち、SurveyResponseItem には分けていない。選択式の件数は、選択肢ごとに JSONB の包含（<code>@&gt;</code>）で DB が数える（回答を全件読まない）。</div>
       </div>
       <div class="section group-e">
         <div class="tbl-header">
@@ -1371,6 +1496,7 @@
         <tbody>
           <tr><td><code>linemsg_applicant_idx</code></td><td>applicant_id, sent_at DESC</td><td>BTREE</td><td>応募者別チャット履歴の時系列取得</td></tr>
           <tr><td><code>linemsg_unread_idx</code></td><td>is_read, direction, sent_at</td><td>BTREE（PARTIAL）</td><td>未読inboundメッセージ一覧（ダッシュボード表示用）</td></tr>
+          <tr><td><code>linemsg_broadcast_applicant_key</code></td><td>broadcast_id, applicant_id</td><td>UNIQUE</td><td>1 回の一斉送信で同じ相手の履歴を 2 行にしない（ADR-0003。broadcast_id が NULL の行は対象外）</td></tr>
         </tbody>
       </table>
     </div>

@@ -331,7 +331,7 @@
         <tbody>
           <tr>
             <td><strong>HTTPS強制</strong></td>
-            <td>Firebase App Hosting はデフォルトで HTTPS を強制。HTTP へのアクセスは自動リダイレクト。独自ドメインでも TLS 証明書を自動発行・更新。</td>
+            <td>Cloud Run は HTTPS で受け付ける（Google が管理する証明書）。独自ドメインでも TLS 証明書を自動発行・更新。</td>
             <td><span class="badge badge-infra">インフラ</span> 自動</td>
           </tr>
           <tr>
@@ -405,12 +405,17 @@
             <td>ブルートフォース・クレデンシャルスタッフィング対策</td>
           </tr>
           <tr>
-            <td>LINE一斉送信 <code>POST /api/line/broadcast</code></td>
-            <td>1回/分（管理者: 3回/分）</td>
-            <td>誤操作による大量送信・LINE API コスト超過防止</td>
+            <td>LINE一斉送信・アンケートの送信とリマインド（同じ枠で数える）</td>
+            <td>1回/分/スタッフ（管理者: 3回/分）</td>
+            <td>誤操作による大量送信・LINE API コスト超過防止。送る相手が 0 件のときは回数に数えない</td>
           </tr>
           <tr>
-            <td>データエクスポート <code>GET /api/export</code></td>
+            <td>応募者への 1 対 1 の LINE 送信（応募者詳細）</td>
+            <td>30回/分/スタッフ</td>
+            <td>応募者を変えながら続けて送り、実質の一斉送信になるのを防ぐ（2026-12-30 追加）</td>
+          </tr>
+          <tr>
+            <td>データエクスポート <code>POST /api/export/*</code> と、裏で作ったファイルのダウンロード <code>GET /api/files/exports/*</code>（種類を問わず合わせて数える）</td>
             <td>10回/時/スタッフ</td>
             <td>大量データ持ち出しの検知・制限</td>
           </tr>
@@ -426,7 +431,7 @@
           </tr>
         </tbody>
       </table>
-      <div class="blue-box">実装: <code>upstash/ratelimit</code> + Redis（Upstash）または Next.js Middleware でのインメモリ実装。超過時は HTTP 429 を返す。</div>
+      <div class="blue-box">実装（LINE の送信・エクスポート）: 監査ログの行を数える。スタッフごとの PostgreSQL の advisory lock の中で「数える → 実行 → 監査ログを書く」を 1 つのトランザクションで行うので、同時に押しても上限を超えない。超過時はエクスポートは HTTP 429、送信は画面にメッセージを出し、構造化ログ <code>rate.limited</code> に記録する。別のサイトからのエクスポートの要求（<code>Sec-Fetch-Site: cross-site</code>）は 403 で断り、断ったことを構造化ログ <code>permission.denied</code>（reason: <code>cross_site</code>）に記録する。</div>
     </div>
 
   </div><!-- /t-api -->
@@ -451,7 +456,7 @@
           </tr>
           <tr>
             <td><strong>通信</strong></td>
-            <td>TLS 1.2以上。Firebase App Hosting が自動管理。</td>
+            <td>TLS 1.2以上。Cloud Run が自動管理。</td>
             <td><span class="badge badge-infra">GCP自動</span></td>
           </tr>
           <tr>
@@ -492,6 +497,16 @@
             <td><strong>アップロードファイル（履歴書等）</strong></td>
             <td>採用活動終了から1年</td>
             <td>Firebase Storage から完全削除。Applicant.resume_url を NULL に更新。</td>
+          </tr>
+          <tr>
+            <td><strong>書き出しのファイル（件数の多い CSV）</strong></td>
+            <td>作成から24時間</td>
+            <td>5 万件を超える CSV は裏で作り、書類とは別の専用の非公開のバケットに置く。作成した本人だけが、権限を確かめる経路から開ける（署名付き URL は使わない）。24 時間を過ぎたら開けず、掃除役がファイルを消す（バケットの削除のルールは保険）。応募者を削除したら、残っている書き出しのファイルをすべて消す。（ADR-0003、2026-12-31 追加）</td>
+          </tr>
+          <tr>
+            <td><strong>一斉送信の送信先の明細（JobRecipient）</strong></td>
+            <td>送信のジョブが終わってから30日</td>
+            <td>LINE の一斉送信を裏で送るための、相手ごとの状態・LINE の ID・差し込み後の本文。掃除役が消す（ジョブの行と件数、送信履歴は残す）。一時停止のまま 30 日を超えたジョブは取り消す。応募者を削除したら、その人の行も消す。（ADR-0003、2026-12-31 追加）</td>
           </tr>
           <tr>
             <td><strong>AuditLog</strong></td>
@@ -557,7 +572,7 @@
           <tr><td><code>status_change</code></td><td>選考ステータス変更（ステージ移動・結果入力）</td><td><span class="badge badge-high">高</span></td></tr>
           <tr><td><code>offer</code></td><td>内定通知書の発行・送付</td><td><span class="badge badge-critical">最重要</span></td></tr>
           <tr><td><code>acceptance</code></td><td>内定承諾ステータスへの変更</td><td><span class="badge badge-critical">最重要</span></td></tr>
-          <tr><td><code>line_send</code></td><td>LINE一斉送信の実行</td><td><span class="badge badge-high">高</span></td></tr>
+          <tr><td><code>line_send</code></td><td>LINE の送信の実行（一斉送信・アンケートの送信とリマインド・応募者への 1 対 1 の送信）。送る前に記録する</td><td><span class="badge badge-high">高</span></td></tr>
           <tr><td><code>edit_applicant</code></td><td>学生情報（PII）の編集</td><td><span class="badge badge-high">高</span></td></tr>
           <tr><td><code>delete_applicant</code></td><td>学生データの削除・匿名化</td><td><span class="badge badge-critical">最重要</span></td></tr>
           <tr><td><code>document_export</code></td><td>内定通知書・書類PDFの生成・ダウンロード</td><td><span class="badge badge-high">高</span></td></tr>
@@ -580,8 +595,8 @@
             <td>そのIPからのアクセスを30分ブロック。adminへメール通知。</td>
           </tr>
           <tr>
-            <td>1スタッフが1時間以内に <code>export</code> を5回以上</td>
-            <td>6回目以降のエクスポートをブロック。adminへメール通知。</td>
+            <td>1スタッフが1時間以内に <code>export</code> を10回（上のレート制限の表と同じ）</td>
+            <td>11回目以降のエクスポートを断る（429）。断ったことを構造化ログ <code>rate.limited</code> に記録し、全社の監視で受ける。（2026-12-30、5回から上の表とそろえた）</td>
           </tr>
           <tr>
             <td>業務時間外の <code>export</code> or <code>delete_applicant</code>（業務時間は管理者が画面で設定する。日本時間で、設定できるのは 7:00〜22:00 の範囲。22時〜7時は常に業務時間外。2026-12-29 変更）</td>
@@ -620,7 +635,7 @@ service firebase.storage {
         <tbody>
           <tr>
             <td><strong>ネットワーク</strong></td>
-            <td>Public IP を無効化。Firebase App Hosting からは <strong>Cloud SQL Auth Proxy（Private IP）</strong> 経由でのみ接続。インターネットからの直接接続は不可。</td>
+            <td>Cloud Run からは <strong>組み込みの Cloud SQL 接続（IAM で許したサービスアカウントだけ）</strong> 経由で接続する。許可ネットワーク（IP の許可リスト）は登録せず、インターネットから直接はつながない。</td>
           </tr>
           <tr>
             <td><strong>認証</strong></td>

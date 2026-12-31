@@ -25,7 +25,8 @@ export default async function SurveysPage() {
     include: {
       _count: {
         select: {
-          recipients: { where: visibleApplicant },
+          // 送信数は LINE が受け付けた相手だけ（送信中・届いたか分からない相手は数えない。ADR-0003）
+          recipients: { where: { ...visibleApplicant, status: "sent" } },
           responses: { where: visibleApplicant },
         },
       },

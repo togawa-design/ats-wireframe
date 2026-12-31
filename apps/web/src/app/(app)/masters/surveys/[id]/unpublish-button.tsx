@@ -28,7 +28,11 @@ export function UnpublishButton({ surveyId }: { surveyId: string }) {
       <Button type="button" variant="outline" size="sm" disabled={isPending} onClick={handleClick}>
         下書きに戻す
       </Button>
-      {error && <span className="text-xs text-destructive">{error}</span>}
+      {error && (
+        <span role="alert" className="text-xs text-destructive">
+          {error}
+        </span>
+      )}
     </div>
   );
 }
