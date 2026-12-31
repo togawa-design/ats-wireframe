@@ -12,6 +12,7 @@ import { recordAuditLog } from "@/lib/audit-log";
 import { clientIpFromForwardedFor } from "@/lib/client-ip";
 import { logAuthFailed } from "@/lib/security-log";
 import { getMaintenanceSnapshot, isConfirmedOff } from "@/lib/maintenance/state";
+import { clearedBypassCookie } from "@/lib/maintenance/bypass";
 
 /**
  * ブラウザでの Google OAuth (Firebase Auth) 完了後に呼ばれる。
@@ -116,5 +117,7 @@ export async function DELETE() {
   }
 
   cookieStore.delete(SESSION_COOKIE_NAME);
+  // 確認用の通しの Cookie も消す（ADR-0004 の 3 節）
+  cookieStore.set(clearedBypassCookie());
   return NextResponse.json({ ok: true });
 }

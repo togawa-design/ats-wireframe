@@ -92,7 +92,7 @@
 <div class="page">
   <h1>新卒採用管理システム（ATS）セキュリティ設計書</h1>
   <div class="meta">
-    <span>v0.2</span>
+    <span>v0.3</span>
     <span>2026-07-21</span>
     <span>ステータス：設計中</span>
   </div>
@@ -270,6 +270,31 @@
           </tr>
         </tbody>
       </table>
+      <h3>メンテナンス中の入口（2026-12-31、ADR-0004）</h3>
+      <table>
+        <thead><tr><th style="width:140px;">対象</th><th style="width:160px;">認証方式</th><th>詳細</th></tr></thead>
+        <tbody>
+          <tr>
+            <td><strong>メンテナンス中の画面・API</strong></td>
+            <td>なし（入口で閉じる）</td>
+            <td>
+              メンテナンス中は、入口（<code>proxy</code>）が DB とログインを使わずに 503 を返す。素通しにするのは決まった経路とメソッドだけで、表にない経路はすべて閉じる。<br>
+              状態はアプリの外の非公開の置き場所に置き、切り替えは指名した作業担当が自分の Google アカウントで行う（サービスアカウントの鍵は作らない）。
+            </td>
+          </tr>
+          <tr>
+            <td><strong>確認用の通し</strong><br>（スタッフの画面だけ）</td>
+            <td>人ごとの使い捨ての乱数<br>＋ HttpOnly の Cookie</td>
+            <td>
+              作業の後、開ける前に、指名した人だけがスタッフの画面を開いて確かめるためのもの。<br>
+              256 bit の乱数を人ごとに発行し、保存するのはハッシュ・発行 ID・期限（4 時間）だけ。値は発行のときに 1 回だけ表示し、URL には付けない（入口の画面に貼り付けて送る）。<br>
+              入口は送信元（Origin）が公開のオリジンと完全に一致するときだけ受け付け、ハッシュを定数時間で比べて <code>__Host-</code> の Cookie（<code>HttpOnly</code>・<code>Secure</code>・<code>SameSite=Lax</code>）を置く。<br>
+              通っても通常のログインと権限の確認を受ける。応募者の入口・LINE の Webhook・裏の処理は通さない。発行 ID ごとの取り消しと、メンテナンスの終了で全部無効になる。通った画面には消せない目印を出す。<br>
+              失敗は構造化ログ（<code>auth.failed</code>）に、通ったことは発行 ID だけを <code>maintenance.bypass_used</code> に出す（値は出さない）。
+            </td>
+          </tr>
+        </tbody>
+      </table>
       <div class="warn-box">⚠️ portal_token はURL内（クエリパラメータ）に含まれるため、<strong>メールの転送やリファラーヘッダーでの漏洩リスク</strong>がある。メール本文以外（Slackなど）では共有しないよう運用ルールを定める。</div>
     </div>
 
@@ -379,12 +404,20 @@
               最大サイズ: 10MB（PDF）/ 5MB（画像）。<br>
               保存と配信（2026-12-26 小川さん決定）: アップロードはサーバー（Admin SDK）だけが行い、ファイルは公開せずに保存する。画面には、ログインしていてその応募者を見てよいスタッフにだけ、権限を確かめるサーバーの経路から渡す。書類を開いた記録は監査ログ（<code>document_export</code>）に残す。<br>
               例外: 応募者へ送る LINE の画像は、LINE のサーバーが取りに来るため、推測できない乱数の名前の URL から認証なしで渡す。バケットに「誰でも読める」設定は付けない。<br>
+              最大サイズは、ファイルを送る経路だけ 12MB まで受け付け、ほかの経路は 1MB まで（入口で 413 を返す。認証のない入口に大きな本文を送られてメモリを使われないため）。<br>
               保存パス: <code>applicants/{applicant_id}/…</code>（書類）・<code>line-messages/{applicant_id}/…</code>（届いた画像）など。
             </td>
           </tr>
           <tr>
             <td><strong>CSRF</strong></td>
             <td>Next.js の API Routes は Same-Origin の Cookie を使用しないため CSRF リスクは低い。Authorization ヘッダー（Bearer Token）方式で認証しており、CSRF トークン不要。</td>
+          </tr>
+          <tr>
+            <td><strong>認証のない入口（メンテナンス）</strong></td>
+            <td>
+              <code>GET /api/maintenance</code>: メンテナンス中か・終了予定・予定・自分が通っているか・画面の版（ビルドごとの乱数）だけを返す。連絡先とハッシュは返さない。予定は開始の 24 時間前より前には返さない。<br>
+              <code>GET・POST /maintenance/bypass</code>: 確認用の通しの入口（上の「認証方式」）。ページではなくサーバーの経路にして、ほかの画面の操作をここから呼ばせない。
+            </td>
           </tr>
           <tr>
             <td><strong>オープンリダイレクト</strong></td>
@@ -806,6 +839,10 @@ service firebase.storage {
       <table>
         <thead><tr><th style="width:100px;">日付</th><th style="width:60px;">Ver</th><th>変更内容</th></tr></thead>
         <tbody>
+          <tr>
+            <td>2026-12-31</td><td>v0.3</td>
+            <td>メンテナンス中の入口と、確認用の通し（スタッフの画面だけ）を足した。認証のない入口（状態の入口・通しの入口）と、本文の大きさの上限を書いた（ADR-0004）。</td>
+          </tr>
           <tr>
             <td>2026-12-26</td><td>v0.2</td>
             <td>ファイルの保存と配信を実装に合わせた（公開せずに保存し、権限を確かめるサーバーの経路から渡す。送る LINE の画像の例外）。Storage Rules を実際の全面拒否に直した。</td>
