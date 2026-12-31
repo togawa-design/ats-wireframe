@@ -1497,7 +1497,8 @@
           <tr><td><code>file_url</code></td><td>VARCHAR(500)</td><td>YES</td><td>NULL</td><td><span class="badge badge-new">NEW</span> ファイル・画像の場所（message_type=file / image の場合に使用）。届いた画像は Firebase Storage のオブジェクトのパス（非公開）。送った画像は、LINE が取りに来るアプリの URL（推測できない乱数の名前）。2026-12-26 変更</td></tr>
           <tr><td><code>file_name</code></td><td>VARCHAR(200)</td><td>YES</td><td>NULL</td><td><span class="badge badge-new">NEW</span> 元ファイル名（例: "resume_yamada.pdf"）</td></tr>
           <tr><td><code>is_read</code></td><td>BOOLEAN</td><td>NO</td><td>false</td><td>スタッフによる既読フラグ（inboundのみ有効）</td></tr>
-          <tr><td><code>sent_at</code></td><td>TIMESTAMP</td><td>NO</td><td>CURRENT_TIMESTAMP</td><td>メッセージ送受信日時</td></tr>
+          <tr><td><code>sent_at</code></td><td>TIMESTAMP</td><td>NO</td><td>CURRENT_TIMESTAMP</td><td>メッセージ送受信日時。受信は LINE のイベントの時刻（再送やメンテナンス後の取り込みで遅れて記録しても、届いた時刻になる。ADR-0004。この変更より前の受信は記録した時刻のまま）</td></tr>
+          <tr><td><code>webhook_event_id</code></td><td>VARCHAR(64)</td><td>YES</td><td>NULL</td><td><span class="badge badge-new">NEW</span> LINE の Webhook のイベント ID。受信の重複（再送・取り込みのやり直し）を除く。送信の行と、この列を足す前の行は NULL（ADR-0004、2027-01-01 追加）</td></tr>
         </tbody>
       </table>
       <table class="idx-table" style="margin-top:12px;">
@@ -1506,6 +1507,7 @@
           <tr><td><code>linemsg_applicant_idx</code></td><td>applicant_id, sent_at DESC</td><td>BTREE</td><td>応募者別チャット履歴の時系列取得</td></tr>
           <tr><td><code>linemsg_unread_idx</code></td><td>is_read, direction, sent_at</td><td>BTREE（PARTIAL）</td><td>未読inboundメッセージ一覧（ダッシュボード表示用）</td></tr>
           <tr><td><code>linemsg_broadcast_applicant_key</code></td><td>broadcast_id, applicant_id</td><td>UNIQUE</td><td>1 回の一斉送信で同じ相手の履歴を 2 行にしない（ADR-0003。broadcast_id が NULL の行は対象外）</td></tr>
+          <tr><td><code>linemsg_webhook_event_key</code></td><td>webhook_event_id</td><td>UNIQUE</td><td>同じ LINE のイベントを 2 回記録しない（ADR-0004。NULL は対象外）</td></tr>
         </tbody>
       </table>
     </div>

@@ -48,7 +48,7 @@ const STAFF = [
 ];
 const CLOSED = [
   "/line", "/line/mypage", "/line/register", "/line/survey", "/api/qr/a", "/api/mypage/me", "/api/mypage/documents",
-  "/api/survey/a", "/api/survey/a/respond", "/api/line/register", "/api/webhooks/line",
+  "/api/survey/a", "/api/survey/a/respond", "/api/line/register",
   "/unknown", "/applicantsx", "/maintenance", "/maintenance/bypass/", "/file.svg",
   "/_next/image", "/%61pplicants", "/api/qr/a/image/x", "/api/filesx",
 ];
@@ -70,7 +70,7 @@ describe("確認用の通し: 通せる範囲", () => {
     }
   });
 
-  it.each(["/api/jobs/worker", "/api/jobs/sweep"])("%s は通しに関係なく、POST だけ中の経路に任せる（GET は 503）", async (p) => {
+  it.each(["/api/jobs/worker", "/api/jobs/sweep", "/api/webhooks/line"])("%s は通しに関係なく、POST だけ中の経路に任せる（GET は 503）", async (p) => {
     expect(passed(await call(p, { method: "POST" }))).toBe(true);
     expect((await call(p, { method: "GET" })).status).toBe(503);
   });

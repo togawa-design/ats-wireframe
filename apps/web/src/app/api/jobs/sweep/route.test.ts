@@ -2,11 +2,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { logAuthFailed } from "@/lib/security-log";
 import { verifyJobsCaller } from "@/lib/jobs/oidc";
 import { runSweep } from "@/lib/jobs/sweeper";
+import { importLineInbox, lineInboxBucketName } from "@/lib/line/inbox";
+import { logSecurityEvent } from "@/lib/security-log";
 import { getMaintenanceSnapshot } from "@/lib/maintenance/state";
 import type { MaintenanceState } from "@/lib/maintenance/state-schema";
 import { POST } from "./route";
 
-vi.mock("@/lib/security-log", () => ({ logAuthFailed: vi.fn() }));
+vi.mock("@/lib/security-log", () => ({ logAuthFailed: vi.fn(), logSecurityEvent: vi.fn() }));
+vi.mock("@/lib/line/inbox", () => ({ importLineInbox: vi.fn(), lineInboxBucketName: vi.fn(() => null) }));
 vi.mock("@/lib/jobs/oidc", () => ({ verifyJobsCaller: vi.fn() }));
 vi.mock("@/lib/jobs/sweeper", () => ({ runSweep: vi.fn() }));
 vi.mock("@/lib/maintenance/state", () => ({ getMaintenanceSnapshot: vi.fn() }));
@@ -39,7 +42,7 @@ describe("POST /api/jobs/sweep", () => {
     const res = await post();
 
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ resumed: 1, failed: 2, filesDeleted: 3, cancelled: 0, recipientsDeleted: 0 });
+    expect(await res.json()).toEqual({ resumed: 1, failed: 2, filesDeleted: 3, cancelled: 0, recipientsDeleted: 0, inbox: null });
   });
 
   it("切と読めたら、実際に入れた期間を渡して掃除する", async () => {
@@ -104,5 +107,50 @@ describe("POST /api/jobs/sweep", () => {
     vi.mocked(verifyJobsCaller).mockResolvedValue({ ok: false, reason: "token_missing" });
     await post();
     expect(getMaintenanceSnapshot).not.toHaveBeenCalled();
+  });
+  describe("メンテナンス中にためた LINE の受信の取り込み", () => {
+    const zero = { resumed: 0, failed: 0, filesDeleted: 0, cancelled: 0, recipientsDeleted: 0 };
+    const imported = { recorded: 2, duplicate: 0, skipped: 0, failed: 0, truncated: false };
+
+    it("受信のバケットがあり、切と読めたら、掃除の前に取り込む", async () => {
+      vi.mocked(verifyJobsCaller).mockResolvedValue({ ok: true });
+      vi.mocked(getMaintenanceSnapshot).mockResolvedValue({ status: "ok", state: state() });
+      vi.mocked(lineInboxBucketName).mockReturnValue("inbox");
+      const order: string[] = [];
+      vi.mocked(importLineInbox).mockImplementation(async () => (order.push("import"), imported));
+      vi.mocked(runSweep).mockImplementation(async () => (order.push("sweep"), zero));
+
+      expect(await (await post()).json()).toEqual({ ...zero, inbox: imported });
+      expect(order).toEqual(["import", "sweep"]);
+    });
+
+    it("取り込みが例外になっても掃除は続け、ERROR を出す", async () => {
+      vi.mocked(verifyJobsCaller).mockResolvedValue({ ok: true });
+      vi.mocked(lineInboxBucketName).mockReturnValue("inbox");
+      vi.mocked(importLineInbox).mockRejectedValue(new Error("list failed"));
+      vi.mocked(runSweep).mockResolvedValue(zero);
+
+      expect(await (await post()).json()).toEqual({ ...zero, inbox: { error: true } });
+      expect(logSecurityEvent).toHaveBeenCalledWith(expect.objectContaining({ event: "line.inbox_failed", severity: "ERROR", reason: "list_failed" }));
+    });
+
+    it.each([
+      ["メンテナンス中", { status: "ok" as const, state: state({ enabled: true }) }],
+      ["状態を読めない", { status: "failed" as const, lastKnown: null }],
+    ])("%sなら取り込まない", async (_n, snapshot) => {
+      vi.mocked(verifyJobsCaller).mockResolvedValue({ ok: true });
+      vi.mocked(lineInboxBucketName).mockReturnValue("inbox");
+      vi.mocked(getMaintenanceSnapshot).mockResolvedValue(snapshot);
+      await post();
+      expect(importLineInbox).not.toHaveBeenCalled();
+    });
+
+    it("受信のバケットの設定がなければ（手元）取り込まない", async () => {
+      vi.mocked(verifyJobsCaller).mockResolvedValue({ ok: true });
+      vi.mocked(lineInboxBucketName).mockReturnValue(null);
+      vi.mocked(runSweep).mockResolvedValue(zero);
+      await post();
+      expect(importLineInbox).not.toHaveBeenCalled();
+    });
   });
 });

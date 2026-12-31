@@ -17,7 +17,6 @@ vi.mock("@line/bot-sdk", async () => {
 import {
   sendTextMessage,
   sendImageMessage,
-  fetchLineMessageContent,
   describeLineSendError,
   verifyLineSignature,
 } from "./client";
@@ -67,46 +66,6 @@ describe("sendImageMessage", () => {
         },
       ],
     });
-  });
-});
-
-describe("fetchLineMessageContent", () => {
-  afterEach(() => {
-    vi.unstubAllGlobals();
-  });
-
-  it("チャネルアクセストークン未設定なら例外を投げる", async () => {
-    vi.stubEnv("LINE_CHANNEL_ACCESS_TOKEN", "");
-    await expect(fetchLineMessageContent("msg-1")).rejects.toThrow(
-      "LINE_CHANNEL_ACCESS_TOKEN が設定されていません"
-    );
-  });
-
-  it("取得に失敗(非200)したら例外を投げる", async () => {
-    vi.stubEnv("LINE_CHANNEL_ACCESS_TOKEN", "dummy-token");
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 404 }));
-    await expect(fetchLineMessageContent("msg-1")).rejects.toThrow(
-      "LINEメッセージの取得に失敗しました: 404"
-    );
-  });
-
-  it("取得に成功したらbufferとcontent-typeを返す", async () => {
-    vi.stubEnv("LINE_CHANNEL_ACCESS_TOKEN", "dummy-token");
-    const fetchMock = vi.fn().mockResolvedValue({
-      ok: true,
-      headers: new Map([["content-type", "image/jpeg"]]),
-      arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer,
-    });
-    vi.stubGlobal("fetch", fetchMock);
-
-    const result = await fetchLineMessageContent("msg-1");
-
-    expect(fetchMock).toHaveBeenCalledWith(
-      "https://api-data.line.me/v2/bot/message/msg-1/content",
-      { headers: { Authorization: "Bearer dummy-token" } }
-    );
-    expect(result.contentType).toBe("image/jpeg");
-    expect(Buffer.compare(result.buffer, Buffer.from([1, 2, 3]))).toBe(0);
   });
 });
 

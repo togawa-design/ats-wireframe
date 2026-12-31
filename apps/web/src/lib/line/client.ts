@@ -29,25 +29,6 @@ export async function sendImageMessage(lineUserId: string, imageUrl: string) {
   });
 }
 
-/** LINEの画像・ファイルメッセージの実体をContent APIから取得する(FR032: 受信側)。 */
-export async function fetchLineMessageContent(
-  messageId: string
-): Promise<{ buffer: Buffer; contentType: string }> {
-  const channelAccessToken = process.env.LINE_CHANNEL_ACCESS_TOKEN;
-  if (!channelAccessToken) {
-    throw new Error("LINE_CHANNEL_ACCESS_TOKEN が設定されていません");
-  }
-  const res = await fetch(`https://api-data.line.me/v2/bot/message/${messageId}/content`, {
-    headers: { Authorization: `Bearer ${channelAccessToken}` },
-  });
-  if (!res.ok) {
-    throw new Error(`LINEメッセージの取得に失敗しました: ${res.status}`);
-  }
-  const contentType = res.headers.get("content-type") ?? "application/octet-stream";
-  const buffer = Buffer.from(await res.arrayBuffer());
-  return { buffer, contentType };
-}
-
 /**
  * LINE送信系の例外から、画面に安全に表示できる単純な文字列メッセージを取り出す。
  * `HTTPFetchError`は`headers`(Headers)等シリアライズ不可なプロパティを持つため、

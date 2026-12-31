@@ -3,6 +3,7 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { getStorage } from "firebase-admin/storage";
 import { adminApp } from "@/lib/firebase/admin";
+import { documentsBucketName } from "@/lib/firebase/bucket-name";
 import { CSV_BOM, csvHeaderLine, csvLines, type CsvHeaders } from "@/lib/csv";
 
 /**
@@ -12,8 +13,7 @@ import { CSV_BOM, csvHeaderLine, csvLines, type CsvHeaders } from "@/lib/csv";
 function exportBucket() {
   const name = process.env.EXPORT_BUCKET?.trim() || (process.env.FIREBASE_STORAGE_EMULATOR_HOST ? "ats-exports-local" : "");
   // 書類のバケットと同じ名前は使わない（1 日で消すルールと権限の分離が前提のため）
-  const documentsBucket =
-    process.env.FIREBASE_STORAGE_BUCKET ?? `${process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID}.firebasestorage.app`;
+  const documentsBucket = documentsBucketName();
   if (!name || name === documentsBucket) throw new ExportStorageNotConfigured();
   return getStorage(adminApp).bucket(name);
 }

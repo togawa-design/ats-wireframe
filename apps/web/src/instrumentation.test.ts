@@ -16,6 +16,14 @@ describe("起動時の確認", () => {
     await expect(register()).rejects.toThrow("エミュレーター");
   });
 
+  it.each(["MAINTENANCE_STATE_BUCKET", "LINE_INBOX_BUCKET"])("本番で %s が欠けていたら起動を止める", async (missing) => {
+    env({ NEXT_RUNTIME: "nodejs", K_SERVICE: "web" });
+    vi.stubEnv("MAINTENANCE_STATE_BUCKET", "state-b");
+    vi.stubEnv("LINE_INBOX_BUCKET", "inbox-b");
+    vi.stubEnv(missing, "");
+    await expect(register()).rejects.toThrow(missing);
+  });
+
   it.each([
     [{ NEXT_RUNTIME: "nodejs" }],
     [{ NEXT_RUNTIME: "nodejs", JOBS_QUEUE_MODE: "direct", FIREBASE_AUTH_EMULATOR_HOST: "localhost:9099" }],
