@@ -3,6 +3,7 @@ import { notFound, redirect } from "next/navigation";
 import { UnrecognizedActionError } from "next/dist/client/components/unrecognized-action-error";
 import { getMaintenanceStatus, refreshMaintenanceStatus, resetMaintenanceStatusForTest } from "./client-status";
 import { GUARD_MESSAGES, guardMessage, runGuarded } from "./guard";
+import { MAINTENANCE_ACTION_MESSAGE } from "./action-marker";
 
 const base = { maintenance: false, stateKnown: true, overdue: false, bypass: false, build: "b1" };
 const fetchMock = vi.fn();
@@ -29,6 +30,23 @@ afterEach(() => {
 });
 
 describe("runGuarded", () => {
+  it("proxy がメンテナンスで止めた応答（目印の文）は、状態の入口が切を返しても unknown", async () => {
+    await known();
+    serve(); // 別のインスタンスがまだ切を返す
+    const result = await runGuarded(async () => {
+      throw new Error(MAINTENANCE_ACTION_MESSAGE);
+    });
+    expect(result).toEqual({ ok: false, reason: "unknown" });
+    // 上部の帯のために、状態は読み直す
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("目印の文と違うだけの例外は、今までどおり状態で決める（切なら投げ直す）", async () => {
+    await known();
+    const err = new Error(`${MAINTENANCE_ACTION_MESSAGE}x`);
+    await expect(runGuarded(async () => Promise.reject(err))).rejects.toBe(err);
+  });
+
   it("成功したら値を返し、状態は問い合わせない（手元が通常・未取得）", async () => {
     expect(await runGuarded(async () => 42)).toEqual({ ok: true, value: 42 });
     expect(fetchMock).not.toHaveBeenCalled();

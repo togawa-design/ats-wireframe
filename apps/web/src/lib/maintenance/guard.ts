@@ -2,12 +2,14 @@
  * 送信を包む共通の処理（ADR-0004 の 6 節、画面の仕様 7.2 節）。フォームと、直接の呼び出しの両方で使う。
  *
  * - メンテナンス中と分かっていれば送らない（"blocked"）
- * - 送って例外になったら状態を確かめ、メンテナンス中なら「できたかどうか分からない」（"unknown"）
+ * - proxy がメンテナンスで止めた応答（本文が MAINTENANCE_ACTION_MESSAGE）なら「できたかどうか分からない」（"unknown"）
+ * - そのほかの例外では状態を確かめ、メンテナンス中なら "unknown"
  * - 画面の版が変わっていたら（"version"）。Server Action が見つからない例外も同じ
  * - `redirect`・`notFound` などの Next.js の例外と、メンテナンスでも版の違いでもない例外は、投げ直して今までどおりにする
  */
 import { unstable_isUnrecognizedActionError, unstable_rethrow } from "next/navigation";
 import { getMaintenanceStatus, isBlockedByMaintenance, refreshMaintenanceStatus } from "./client-status";
+import { MAINTENANCE_ACTION_MESSAGE } from "./action-marker";
 
 export type GuardFailure = "blocked" | "unknown" | "version";
 export type GuardResult<T> = { ok: true; value: T } | { ok: false; reason: GuardFailure };
@@ -47,6 +49,11 @@ export async function runGuarded<T>(fn: () => Promise<T>): Promise<GuardResult<T
     // redirect・notFound などは、今までどおり Next.js に任せる
     unstable_rethrow(error);
     if (unstable_isUnrecognizedActionError(error)) return { ok: false, reason: "version" };
+    // proxy がメンテナンスで止めた応答。状態の入口が別のインスタンスでまだ切を返しても、止められたと分かる
+    if (error instanceof Error && error.message === MAINTENANCE_ACTION_MESSAGE) {
+      void refreshMaintenanceStatus(); // 上部の帯を出すため
+      return { ok: false, reason: "unknown" };
+    }
     const status = await refreshMaintenanceStatus();
     if (isBlockedByMaintenance(status)) return { ok: false, reason: "unknown" };
     if (status?.buildChanged) return { ok: false, reason: "version" };
