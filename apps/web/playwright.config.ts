@@ -43,7 +43,7 @@ export default defineConfig({
     {
       // メンテナンスを入にするとほかのテストが全部 503 になるので、一番最後に単独で流す
       name: "maintenance",
-      testMatch: ["**/maintenance.spec.ts", "**/maintenance-bypass.spec.ts"],
+      testMatch: ["**/maintenance.spec.ts", "**/maintenance-bypass.spec.ts", "**/maintenance-forms.spec.ts"],
       dependencies: ["after-all"],
       use: {
         ...devices["Desktop Chrome"],

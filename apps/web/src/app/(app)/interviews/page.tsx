@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma";
+import { GuardedForm } from "@/components/guarded-form";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -73,7 +74,7 @@ export default async function InterviewsPage({ searchParams }: PageProps<"/inter
           <CardTitle className="text-sm">面接記録を登録</CardTitle>
         </CardHeader>
         <CardContent>
-          <form action={createInterview} className="flex flex-wrap items-end gap-3">
+          <GuardedForm action={createInterview} className="flex flex-wrap items-end gap-3">
             <CandidatePicker />
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="interviewer_id">面接官</Label>
@@ -118,7 +119,7 @@ export default async function InterviewsPage({ searchParams }: PageProps<"/inter
               <Input id="notes" name="notes" placeholder="任意" className="w-56" />
             </div>
             <Button type="submit">登録</Button>
-          </form>
+          </GuardedForm>
         </CardContent>
       </Card>
       )}

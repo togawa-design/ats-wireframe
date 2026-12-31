@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { GuardedForm } from "@/components/guarded-form";
 import { prisma } from "@/lib/prisma";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -193,11 +194,11 @@ export default async function ApplicantsPage({ searchParams }: PageProps<"/appli
                 }
                 if (!canEdit) return <span className="text-muted-foreground">未連携</span>;
                 return (
-                  <form action={issueLineRegistrationToken.bind(null, applicant.id)}>
+                  <GuardedForm action={issueLineRegistrationToken.bind(null, applicant.id)}>
                     <Button type="submit" variant="outline" size="sm">
                       登録リンクを発行
                     </Button>
-                  </form>
+                  </GuardedForm>
                 );
               })()}
           </TableCell>
@@ -380,7 +381,7 @@ export default async function ApplicantsPage({ searchParams }: PageProps<"/appli
           <CardTitle className="text-sm">新規応募者登録</CardTitle>
         </CardHeader>
         <CardContent>
-          <form
+          <GuardedForm
             action={createApplicant}
             aria-label="新規応募者登録フォーム"
             className="flex flex-col gap-4"
@@ -488,7 +489,7 @@ export default async function ApplicantsPage({ searchParams }: PageProps<"/appli
             <div>
               <Button type="submit">登録</Button>
             </div>
-          </form>
+          </GuardedForm>
         </CardContent>
       </Card>
       )}

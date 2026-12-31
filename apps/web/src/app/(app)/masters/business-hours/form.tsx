@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { WEEKDAY_LABELS, formatTime, type BusinessHoursValue } from "@/lib/business-hours-core";
 import { updateBusinessHours } from "./actions";
+import { guardMessage, runGuarded } from "@/lib/maintenance/guard";
 
 const MESSAGE_ID = "business-hours-message";
 
@@ -14,7 +15,7 @@ const MESSAGE_ID = "business-hours-message";
 export function BusinessHoursForm({ value }: { value: BusinessHoursValue }) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
-  const [message, setMessage] = useState<{ kind: "ok" | "error"; text: string; field?: "weekdays" | "time" } | null>(
+  const [message, setMessage] = useState<{ kind: "ok" | "error" | "notice"; text: string; field?: "weekdays" | "time" } | null>(
     null
   );
 
@@ -24,7 +25,13 @@ export function BusinessHoursForm({ value }: { value: BusinessHoursValue }) {
     setMessage(null);
     startTransition(async () => {
       try {
-        const result = await updateBusinessHours(formData);
+        // メンテナンス中は送らない。結果が分からないときは、そう伝える（赤いエラーにしない。ADR-0004 の 6 節）
+        const guarded = await runGuarded(() => updateBusinessHours(formData));
+        if (!guarded.ok) {
+          setMessage({ kind: "notice", text: guardMessage(guarded.reason) });
+          return;
+        }
+        const result = guarded.value;
         if (!result.ok) {
           setMessage({ kind: "error", text: result.error, field: result.field });
           return;

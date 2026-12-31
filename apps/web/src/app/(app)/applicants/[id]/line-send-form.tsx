@@ -3,6 +3,8 @@
 import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
+import { GuardMessage } from "@/components/guarded-form";
+import { guardMessage, runGuarded } from "@/lib/maintenance/guard";
 import { sendApplicantLineMessage } from "./line-actions";
 
 export function LineSendForm({ applicantId }: { applicantId: string }) {
@@ -10,14 +12,22 @@ export function LineSendForm({ applicantId }: { applicantId: string }) {
   const [isPending, startTransition] = useTransition();
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   function handleSend(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const formData = new FormData(e.currentTarget);
     setError(null);
+    setNotice(null);
     startTransition(async () => {
-      const result = await sendApplicantLineMessage(applicantId, formData);
+      // LINE の送信は、結果が分からないときにすぐの送り直しを勧めない（二重に届くため）
+      const guarded = await runGuarded(() => sendApplicantLineMessage(applicantId, formData));
+      if (!guarded.ok) {
+        setNotice(guardMessage(guarded.reason, "line"));
+        return;
+      }
+      const result = guarded.value;
       if (!result.ok) {
         setError(result.error);
         return;
@@ -50,6 +60,7 @@ export function LineSendForm({ applicantId }: { applicantId: string }) {
         </Button>
       </div>
       {error && <p className="text-xs text-destructive">{error}</p>}
+      {notice && <GuardMessage message={notice} className="text-xs text-foreground" />}
     </form>
   );
 }

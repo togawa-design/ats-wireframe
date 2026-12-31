@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma";
+import { GuardedForm } from "@/components/guarded-form";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -73,7 +74,7 @@ export default async function SelectionFlowsPage() {
             )}
 
             {canEdit && (
-              <form action={addStage} className="mt-2 flex flex-wrap items-end gap-3">
+              <GuardedForm action={addStage} className="mt-2 flex flex-wrap items-end gap-3">
                 <input type="hidden" name="flow_id" value={flow.id} />
                 <div className="flex flex-col gap-1.5">
                   <Label htmlFor={`name-${flow.id}`}>新規ステージ名</Label>
@@ -94,7 +95,7 @@ export default async function SelectionFlowsPage() {
                   </select>
                 </div>
                 <Button type="submit">ステージ追加</Button>
-              </form>
+              </GuardedForm>
             )}
           </CardContent>
         </Card>

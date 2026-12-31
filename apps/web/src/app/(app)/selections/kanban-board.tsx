@@ -15,6 +15,8 @@ import {
 } from "@dnd-kit/core";
 import { Badge } from "@/components/ui/badge";
 import { moveToStage } from "./actions";
+import { GuardMessage } from "@/components/guarded-form";
+import { guardMessage, runGuarded } from "@/lib/maintenance/guard";
 
 type Stage = { id: string; name: string; order: number };
 type SelectionCard = {
@@ -100,6 +102,7 @@ export function KanbanBoard({
   const [cards, setCards] = useState(initialCards);
   const [totals, setTotals] = useState(stageTotals);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [, startTransition] = useTransition();
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
@@ -142,10 +145,16 @@ export function KanbanBoard({
       }));
     };
     setError(null);
+    setNotice(null);
     move(fromStageId, toStageId);
     startTransition(async () => {
       try {
-        await moveToStage(cardId, toStageId, note);
+        // メンテナンス中は送らない。結果が分からないときも、カードを元に戻して知らせる（画面の仕様 7.2）
+        const guarded = await runGuarded(() => moveToStage(cardId, toStageId, note));
+        if (!guarded.ok) {
+          move(toStageId, fromStageId);
+          setNotice(guardMessage(guarded.reason, "change"));
+        }
       } catch {
         // 保存できなかったら、カードも件数も元に戻す
         move(toStageId, fromStageId);
@@ -163,6 +172,7 @@ export function KanbanBoard({
           {error}
         </p>
       )}
+      {notice && <GuardMessage message={notice} className="mb-2 text-sm text-foreground" />}
       <div className="flex gap-3 overflow-x-auto pb-2">
         {stages.map((stage) => (
           <Column

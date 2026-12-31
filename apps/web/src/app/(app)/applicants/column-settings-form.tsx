@@ -4,6 +4,8 @@ import { useState, useTransition } from "react";
 import { Button } from "@/components/ui/button";
 import { updateColumnPreference } from "./column-actions";
 import { APPLICANT_COLUMNS, type ApplicantColumnKey } from "./columns";
+import { GuardMessage } from "@/components/guarded-form";
+import { guardMessage, runGuarded } from "@/lib/maintenance/guard";
 
 const LABEL_BY_KEY = new Map(APPLICANT_COLUMNS.map((c) => [c.key, c.label]));
 
@@ -24,6 +26,7 @@ export function ColumnSettingsForm({ initialOrder }: { initialOrder: ApplicantCo
   const [isPending, startTransition] = useTransition();
   const [rows, setRows] = useState<Row[]>(() => buildInitialRows(initialOrder));
   const [saved, setSaved] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
 
   function move(index: number, dir: -1 | 1) {
     setSaved(false);
@@ -43,8 +46,13 @@ export function ColumnSettingsForm({ initialOrder }: { initialOrder: ApplicantCo
 
   function handleSave() {
     const columns = rows.filter((r) => r.visible).map((r) => r.key);
+    setNotice(null);
     startTransition(async () => {
-      await updateColumnPreference(columns);
+      const result = await runGuarded(() => updateColumnPreference(columns));
+      if (!result.ok) {
+        setNotice(guardMessage(result.reason));
+        return;
+      }
       setSaved(true);
     });
   }
@@ -97,6 +105,7 @@ export function ColumnSettingsForm({ initialOrder }: { initialOrder: ApplicantCo
         </Button>
         {saved && <span className="text-xs text-muted-foreground">保存しました</span>}
       </div>
+      {notice && <GuardMessage message={notice} className="text-xs text-foreground" />}
     </div>
   );
 }
