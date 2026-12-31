@@ -201,14 +201,15 @@ multicast が 400 を返したときは、そのまとまりは誰にも送ら�
 |---|---|
 | `BackgroundJob`（新） | `id`、`type`、`status`、`created_by`、`idempotency_key`、`target_id`、`params`（本文・タグ・期間など）、`scope`（作成時の見てよい範囲）、`total`・`succeeded`・`failed`・`unknown`・`skipped`、`prepare_cursor`、`next_seq`、`lease_token`・`lease_until`、`pause_reason`、`file_path`、`expires_at`、各時刻。索引は `(created_by, created_at desc)`、`(status, updated_at)` と、上の一意の 2 つ |
 | `JobRecipient`（新） | `id`、`job_id`、`applicant_id`（応募者の削除で一緒に消す）、`status`、`retry_key`、`sent_to`、`content`（push のときだけ）、`batch_size`（送ったときのまとまりの人数）、`first_attempted_at`、`error_code`、`updated_at`。`(job_id, applicant_id)` が一意。索引は `(job_id, status, id)`、`(applicant_id)` |
-| `LineBroadcast` | `recipient_count`・`sent_count` を `SmallInt` から `Int` に。`job_id`（一意、NULL 可）、`opened_count`・`opened_counted_at` を足す |
+| `LineBroadcast` | `recipient_count`・`sent_count` を `SmallInt` から `Int` に。`job_id`（一意、NULL 可）、`opened_count`・`opened_counted_at` を足す（開封数の 2 列は見送り。下の補足） |
 | `SurveyRecipient` | `status`（`sending`・`sent`・`unknown`）と `job_id`（NULL 可）を足す。既存の行は `sent` で埋める |
 | `LineMessage` | `(broadcast_id, applicant_id)` を一意にする（`broadcast_id` が NULL の行は対象外。索引も兼ねる） |
 
 - 状態の更新、件数の加算、`LineMessage` の追加と `SurveyRecipient` の状態の更新は、同じトランザクションで行う（`SurveyRecipient` の行は `sending` に移すときに書く）
 - 開封数は、掃除役が最近の配信の分を数え直して `opened_count` に入れる。画面は列を読むだけにする
+  - 実装での補足（2026-12-31）: `opened_count`・`opened_counted_at` の列と掃除役での数え直しは見送った。今は送信履歴を開くたびに、直近 50 件の一斉送信の開封数を DB で一斉送信ごとに数える（`LineMessage` の一意索引 `(broadcast_id, applicant_id)` を使い、明細をアプリに読まない）。1 回の表示で数える行は、直近 50 件の送信先の合計（全員に送ると 1 件あたり最大 n）。送信履歴が遅くなったら、この節の形（列に持つ）に移す
 - `JobRecipient` は本文と LINE の ID を持つので、ジョブが終わってから（完了・失敗・取り消しのどれでも）30 日で消す。件数はジョブの行に残る。一時停止のまま 30 日たったジョブは取り消しにして、同じく消す（古い本文を後から再開して送らないように）
-- 移し方: 新しい表は空で作る。`LineBroadcast` の型の変更は値がそのまま移る。一意索引の前に `(broadcast_id, applicant_id)` の重複がないことを数える（本番に適用する前に、次の SELECT が 0 行であることを確かめる。残っていればマイグレーションは止まる: `SELECT broadcast_id, applicant_id, count(*) FROM "LineMessage" WHERE broadcast_id IS NOT NULL GROUP BY 1, 2 HAVING count(*) > 1;`）。昔の配信は `job_id` が NULL のまま、`opened_count` は掃除役が埋める
+- 移し方: 新しい表は空で作る。`LineBroadcast` の型の変更は値がそのまま移る。一意索引の前に `(broadcast_id, applicant_id)` の重複がないことを数える（本番に適用する前に、次の SELECT が 0 行であることを確かめる。残っていればマイグレーションは止まる: `SELECT broadcast_id, applicant_id, count(*) FROM "LineMessage" WHERE broadcast_id IS NOT NULL GROUP BY 1, 2 HAVING count(*) > 1;`）。昔の配信は `job_id` が NULL のまま、`opened_count` は掃除役が埋める（開封数の列は見送り。上の補足）
 - `recordAuditLog` と `logSecurityEvent` に渡す値（`SecurityEvent` の種類）は足すが、監査ログの `AuditAction` は増やさない
 
 ### 実装の分け方
@@ -246,9 +247,9 @@ ADR-0002 にそろえます。n は応募者、m は 1 回の対象の人数で�
 | ジョブの作成 | 画面 | 定数（書き出しは、しきい＋1 件まで数える） |
 | 進み具合 | 画面 | 定数（ジョブの 1 行） |
 | ジョブの一覧・失敗の一覧 | 画面 | 定数（50 件ずつ） |
-| 送信履歴 | 画面 | 定数（50 件と保存した件数） |
+| 送信履歴 | 画面 | 定数（50 件と保存した件数）。今は開封数を DB で数えるので、直近 50 件の送信先の数に比例（「データの形と移し方」の補足） |
 | 準備・送信・書き出し | 裏 | m に比例（まとまりごと） |
-| 開封数の集計・期限切れの削除 | 裏（掃除役） | 対象の行に比例。1 回の件数に上限を付ける |
+| 開封数の集計（見送り）・期限切れの削除 | 裏（掃除役） | 対象の行に比例。1 回の件数に上限を付ける |
 
 ### 予算
 
@@ -302,7 +303,7 @@ Firebase の Storage は従量課金のプラン（Blaze）が必要です（[�
 - 認証つきの経路が増える。画面向けのログインの確認の対象から外し、代わりにトークンを確かめる
 - GCP に、API の有効化、キュー 2 つ（LINE と書き出し）、サービスアカウント、権限、スケジュール 1 つ、バケット 1 つが要る。作成は kanshi、IAM の付与は小川さん。台帳の更新の内容も kanshi に渡す
 - 権限は狭く付ける。キューへの投入はキューの単位、呼び出し用のサービスアカウントを使う権限は実行用のアカウントだけ、書き出しのバケットの権限はバケットの単位。プロジェクトの単位で Storage を読めるほかのアカウントがないかを kanshi に確かめてもらう。書き出しのバケットは Firebase に連携しない
-- 可用性: このサービスの区分（T1・T2・T3）は `docs/monitoring.md` に書かれていないので kanshi に聞く。T1 とみなして、重い処理の非同期と失敗の通知を入れる形にした。ジョブの表は今の DB のバックアップに含まれる
+- 可用性: このサービスの区分は T1（2026-12-30 に小川さん・kanshi が決定。`docs/monitoring.md`）。重い処理の非同期と失敗の通知を入れる形にした。ジョブの表は今の DB のバックアップに含まれる
 - DB を時点に戻すと、送った記録も戻る。**戻した後は、動いているジョブを再開する前に止めて確かめる**（リトライキーの 24 時間を超えた分は二重に届きうる）
 
 ## 戻し方

@@ -349,7 +349,17 @@
         <div class="toc-item toc-e" onclick="goTab('tab-e')">
           <div class="toc-item-name">LineMessage <span class="badge badge-new">NEW</span></div>
           <div class="toc-item-jp">LINEチャット履歴</div>
-          <div class="toc-item-cols">7 columns</div>
+          <div class="toc-item-cols">10 columns</div>
+        </div>
+        <div class="toc-item toc-e" onclick="goTab('tab-e')">
+          <div class="toc-item-name">LineBroadcast</div>
+          <div class="toc-item-jp">LINE 一斉送信の履歴</div>
+          <div class="toc-item-cols">8 columns</div>
+        </div>
+        <div class="toc-item toc-e" onclick="goTab('tab-e')">
+          <div class="toc-item-name">SurveyRecipient</div>
+          <div class="toc-item-jp">アンケートの送信先（台帳）</div>
+          <div class="toc-item-cols">8 columns</div>
         </div>
         <div class="toc-item toc-e" onclick="goTab('tab-e')">
           <div class="toc-item-name">RichMenuAutoReply <span class="badge badge-new">NEW</span></div>
@@ -444,7 +454,7 @@
           </tr>
           <tr>
             <td><strong style="color:#00897b;">E. LINE</strong></td>
-            <td>RichMenu / RichMenuRule / Survey / SurveyQuestion / SurveyResponse / SurveyResponseItem / LineMessage / RichMenuAutoReply / ScenarioStep（9）</td>
+            <td>RichMenu / RichMenuRule / Survey / SurveyQuestion / SurveyResponse / SurveyResponseItem / SurveyRecipient / LineMessage / LineBroadcast / RichMenuAutoReply / ScenarioStep（11）</td>
             <td>LINEリッチメニュー管理・アンケート機能・個別チャット履歴・自動応答・登録後シナリオ</td>
             <td>RichMenuAutoReply・ScenarioStepを新規追加（FR120・FR124・FR125）。RichMenuにline_menu_aliasを追加（FR123）</td>
           </tr>
@@ -1463,8 +1473,6 @@
       </div>
     </div>
 
-  </div>
-
     <!-- LineMessage -->
     <div class="section group-e">
       <div class="tbl-header">
@@ -1473,7 +1481,7 @@
           <div class="tbl-name">LineMessage <span class="badge badge-new">NEW</span></div>
           <div class="tbl-jp">LINEチャット履歴テーブル</div>
         </div>
-        <div class="tbl-count">9 columns</div>
+        <div class="tbl-count">10 columns</div>
       </div>
       <table>
         <thead>
@@ -1482,6 +1490,7 @@
         <tbody>
           <tr><td><code>id</code></td><td>UUID</td><td>NO</td><td>gen_random_uuid()</td><td><span class="badge badge-pk">PK</span></td></tr>
           <tr><td><code>applicant_id</code></td><td>UUID</td><td>NO</td><td>—</td><td><span class="badge badge-fk">FK</span> → <span class="fk-ref">Applicant.id</span> ON DELETE CASCADE</td></tr>
+          <tr><td><code>broadcast_id</code></td><td>UUID</td><td>YES</td><td>NULL</td><td><span class="badge badge-fk">FK</span> → <span class="fk-ref">LineBroadcast.id</span> ON DELETE SET NULL。一斉送信で送った行だけに入る（1 対 1 の送信・受信は NULL）</td></tr>
           <tr><td><code>direction</code></td><td>ENUM</td><td>NO</td><td>—</td><td>inbound（応募者→ATS）/ outbound（ATS→応募者）</td></tr>
           <tr><td><code>message_type</code></td><td>ENUM</td><td>NO</td><td>'text'</td><td>text / image / <strong>file</strong> / sticker / template / flex（<span class="badge badge-new">NEW</span> fileを追加。PDF等のファイル送受信対応）</td></tr>
           <tr><td><code>content</code></td><td>TEXT</td><td>YES</td><td>NULL</td><td>メッセージ本文。画像・スタンプはメディアURL等を格納</td></tr>
@@ -1499,6 +1508,41 @@
           <tr><td><code>linemsg_broadcast_applicant_key</code></td><td>broadcast_id, applicant_id</td><td>UNIQUE</td><td>1 回の一斉送信で同じ相手の履歴を 2 行にしない（ADR-0003。broadcast_id が NULL の行は対象外）</td></tr>
         </tbody>
       </table>
+    </div>
+
+    <!-- LineBroadcast -->
+    <div class="section group-e">
+      <div class="tbl-header">
+        <div class="tbl-icon">📣</div>
+        <div>
+          <div class="tbl-name">LineBroadcast</div>
+          <div class="tbl-jp">LINE 一斉送信の履歴（FR033。1 回の一斉送信を 1 行にまとめる）</div>
+        </div>
+        <div class="tbl-count">8 columns</div>
+      </div>
+      <table>
+        <thead>
+          <tr><th class="col-col">カラム名</th><th class="col-type">型</th><th class="col-null">NULL</th><th class="col-default">デフォルト</th><th>制約・説明</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>id</code></td><td>UUID</td><td>NO</td><td>gen_random_uuid()</td><td><span class="badge badge-pk">PK</span></td></tr>
+          <tr><td><code>template_text</code></td><td>TEXT</td><td>NO</td><td>—</td><td>送った本文（差し込みの前の形）</td></tr>
+          <tr><td><code>tag_id</code></td><td>UUID</td><td>YES</td><td>NULL</td><td><span class="badge badge-fk">FK</span> → <span class="fk-ref">Tag.id</span> ON DELETE SET NULL。対象のタグ（NULL は全員）</td></tr>
+          <tr><td><code>recipient_count</code></td><td>INTEGER</td><td>NO</td><td>—</td><td>対象の人数（2026-12-30 に SMALLINT から変更。ADR-0003）</td></tr>
+          <tr><td><code>sent_count</code></td><td>INTEGER</td><td>NO</td><td>—</td><td>LINE が受け付けた人数（同上）</td></tr>
+          <tr><td><code>sent_by</code></td><td>UUID</td><td>NO</td><td>—</td><td><span class="badge badge-fk">FK</span> → <span class="fk-ref">Staff.id</span> ON DELETE RESTRICT。送った担当者</td></tr>
+          <tr><td><code>sent_at</code></td><td>TIMESTAMP</td><td>NO</td><td>CURRENT_TIMESTAMP</td><td>送信の日時</td></tr>
+          <tr><td><code>job_id</code></td><td>UUID</td><td>YES</td><td>NULL</td><td><span class="badge badge-fk">FK</span> → <span class="fk-ref">BackgroundJob.id</span> ON DELETE SET NULL、UNIQUE。裏で送ったジョブ（ADR-0003）。昔の同期の送信は NULL</td></tr>
+        </tbody>
+      </table>
+      <table class="idx-table" style="margin-top:12px;">
+        <thead><tr><th style="width:220px;">インデックス</th><th>カラム</th><th>種類</th><th>用途</th></tr></thead>
+        <tbody>
+          <tr><td><code>linebroadcast_sent_idx</code></td><td>sent_at DESC</td><td>BTREE</td><td>送信履歴（直近 50 件）</td></tr>
+          <tr><td><code>LineBroadcast_job_id_key</code></td><td>job_id</td><td>UNIQUE</td><td>1 つのジョブに 1 行</td></tr>
+        </tbody>
+      </table>
+      <div class="info-box" style="margin-top:12px;">開封数は列に持たず、送信履歴を開くたびに直近 50 件の分を DB で数える（<code>LineMessage</code> の <code>broadcast_id</code> と応募者のマイページの最終アクセス日時。ADR-0003 の「開封数の列」は見送り）。</div>
     </div>
 
     <!-- RichMenuAutoReply / ScenarioStep -->
