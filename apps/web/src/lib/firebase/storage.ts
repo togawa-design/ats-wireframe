@@ -96,8 +96,8 @@ export async function uploadInboundLineImage(
 
 /** 応募者へ送る LINE の画像の保存先。ファイル名は乱数（推測できない）。 */
 export const OUTBOUND_LINE_IMAGE_PREFIX = "line-outbound/";
-/** /api/line-images/<name> で受け付けるファイル名（uuid と拡張子だけ） */
-export const OUTBOUND_LINE_IMAGE_NAME = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(jpg|png)$/;
+/** /api/line-images/<name> で受け付けるファイル名（定義は proxy からも使う別のファイル） */
+export { OUTBOUND_LINE_IMAGE_NAME } from "@/lib/line-image-name";
 
 /**
  * 応募者へ送る LINE の画像を非公開で保存し、ファイル名を返す(FR032)。

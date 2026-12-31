@@ -58,7 +58,7 @@ Firestore は、使うためだけにデータベースを 1 つ足すことに�
 
 - バケット名は環境変数で渡す。**本番（Cloud Run の上）で、状態と受信のバケットの設定が片方でも欠けていたら起動を止める**（`instrumentation.ts` の今の確認と同じ形）。手元とテストでは、設定がなければこの機能は無効
 - 値は `globalThis` に 15 秒持つ（proxy とルートで共有）。定期のタイマーは使わない（リクエスト課金では、リクエストの外で CPU が保証されない）
-- 期限が切れたら、そのリクエストで読み直す。時間切れは 2 秒。同時のリクエストは 1 つの読み取りを待つ
+- 期限が切れたら、そのリクエストで読み直す。時間切れは 2 秒（一度も読めていない間は 8 秒。初回は部品の読み込みと認証情報の取得が入るため）。時間切れの後に届いた結果も使う。同時のリクエストは 1 つの読み取りを待つ
 - 読めない、オブジェクトがない、形が壊れている、はどれも「読み取りの失敗」とする。オブジェクトが消えただけで切にならない。扱いは下の表
 - 読み取りの失敗は、間隔を空けて（目安 5 秒）読み直し、構造化ログ `maintenance.state_read_failed` を出す
 - 起動時（`instrumentation.ts`）に 1 回読んでおく。起動の時点で DB は要らない
@@ -86,9 +86,12 @@ Firestore は、使うためだけにデータベースを 1 つ足すことに�
 | `on [--until]` | 入にする。終了予定は、指定があればその時刻、なければ予定の終了（未来のとき）、どちらもなければ 2 時間後。`windows` に開始を足す |
 | `extend --until` | 終了予定を延ばす |
 | `off` | 切にする。`windows` に終了を書き、通しと予定を消す |
+| `info` | 画面に出す値（サービス名・連絡先）を変える |
+| `init` / `reset` | 状態のファイルを「切」で初めて作る（すでにあれば失敗）・中身が壊れたときに「切」で作り直す（壊れていなければ失敗） |
 | `bypass issue` / `bypass revoke <発行 ID>` | 通しを発行して、発行 ID と値を 1 回だけ端末に出す・発行 ID を指定して無効にする。引数に氏名を使わない |
 
 - 書き込みは、読んだ世代を条件にする（`ifGenerationMatch`）。2 人の操作が上書きし合わない
+- 状態のファイルがないバケットへの操作は失敗する（バケット名の打ち間違いで「入にしたつもり」にならないように）。知らない引数は止める。書き込み先（エミュレーターか Cloud Storage か）を必ず表示する
 - 実行するのは小川さんと指名した作業担当（自分の Google アカウント。Cloud Shell からも実行できる）。サービスアカウントの鍵は作らない
 - 権限は**状態のバケットに対してだけ**付ける（作業担当は読み書き、アプリの実行用のアカウントは読み取りだけ）。付与は小川さん
 - 記録: バケットのバージョニングで中身の履歴を残し（古い版は 100 件まで）、Cloud Storage の `DATA_WRITE` の監査ログで「誰がいつ」を残す。監査ログの保持は既定 30 日（[保持期間](https://docs.cloud.google.com/logging/quotas)）
@@ -114,13 +117,13 @@ Firestore は、使うためだけにデータベースを 1 つ足すことに�
 | `GET`・`HEAD` `/api/maintenance`（状態の入口） | 通す |
 | `GET`・`POST` `/maintenance/bypass`（通しの入口） | 通す |
 | `GET`・`HEAD` `/api/line-images/<name>`（名前は今の形 `OUTBOUND_LINE_IMAGE_NAME` だけ） | 通す（DB を使わない） |
-| `POST` `/api/webhooks/line`、`/api/jobs/worker`、`/api/jobs/sweep` | 通す。中の Route Handler が状態を読んで、4・5 節の動きをする |
+| `POST` `/api/webhooks/line`、`/api/jobs/worker`、`/api/jobs/sweep` | 通す。中の Route Handler が状態を読んで、4・5 節の動きをする。**中の扱い（PR 4・5）が入るまでは 503 の JSON にする**（LINE の再送と Cloud Tasks の再試行に任せ、メンテナンス中に DB に届かないようにする） |
 | `DELETE` `/api/auth/session`（ログアウト） | 通す。DB と Auth に触れず、ログインと通しの Cookie を消すだけ |
 | 確認用の通しを持つリクエストの、スタッフの画面（`/`、`/login`、`/analytics`、`/applicants`、`/interviews`、`/jobs`、`/line-send`、`/masters`、`/selections`、`/users` とその下）、`/api/auth/session`、`/api/files/*`、`/api/export/*`、`/api/qr/[id]/image` | 通す |
 | `/line` 以下、`/api/qr/[id]` | 503。応募者向けの HTML |
 | `/api/mypage/*`・`/api/survey/*`・`/api/line/register` | 503。JSON `{ error, code: "maintenance" }` |
 | その他の `/api/*` | 503。画面の移動（`Accept: text/html`）には「直前の操作は実行されていません」の HTML、ほかは同じ JSON |
-| そのほか（スタッフの画面、`/login`、Server Action の呼び出し） | 503。スタッフ向けの HTML |
+| そのほか（スタッフの画面、`/login`、Server Action の呼び出し） | 503。スタッフ向けの HTML。`GET`・`HEAD` 以外（Server Action と JavaScript なしのフォームの送信）は「直前の操作は実行されていません」の HTML |
 
 - 503 の応答には `Cache-Control: no-store`、`X-Robots-Tag: noindex`、終了予定があれば `Retry-After` を付ける
 - HTML は proxy の中で組み立てる。設定の値は必ずエスケープする。「もう一度読み込む」は今の URL へのリンク（`href=""`）にして、URL の引数を画面に埋め込まない
@@ -129,6 +132,7 @@ Firestore は、使うためだけにデータベースを 1 つ足すことに�
 - 素通しの経路に `next-action` ヘッダーが付いていたら拒否する。通しの入口はページではなく **Route Handler** にする（ページにすると、ほかの画面の Server Action がその入口から呼べるおそれがある）
 - 起動の確認は Cloud Run の既定の TCP のまま（[ヘルスチェック](https://docs.cloud.google.com/run/docs/configuring/healthchecks)）。HTTP の確認を足すなら `/api/maintenance`（常に 200）を使う
 - proxy は本文を複製する（既定 10 MB まで。超えた分は**黙って切れる**。`proxyClientMaxBodySize.md`）。proxy を通る本文で上限が最も大きいのは、LINE に送る画像の 10 MB（`line-actions.ts`）で、フォームの分を足すと既定を超える。`proxyClientMaxBodySize` に余裕を持たせ、この大きさが切れずに届くことをテストする（書類の 5 MB も）
+- 上限は Server Action（既定 1 MB）と proxy の複製をそろえて 12 MB にする。12 MB を受け付けるのは、ファイルを送る経路（応募者の詳細、リッチメニュー、媒体の CSV、応募者の書類の API）だけにし、ほかの経路は以前と同じ 1 MB まで。超えたら proxy が 413 を返す（認証のない入口に大きな本文を送られてメモリを使われないため）。長さの分からない本文は、ファイルを送る経路だけに許す
 
 ## 3. 確認用の通し
 

@@ -11,6 +11,7 @@ import { prisma } from "@/lib/prisma";
 import { recordAuditLog } from "@/lib/audit-log";
 import { clientIpFromForwardedFor } from "@/lib/client-ip";
 import { logAuthFailed } from "@/lib/security-log";
+import { getMaintenanceSnapshot, isConfirmedOff } from "@/lib/maintenance/state";
 
 /**
  * ブラウザでの Google OAuth (Firebase Auth) 完了後に呼ばれる。
@@ -86,7 +87,11 @@ export async function DELETE() {
   const cookieStore = await cookies();
   const sessionCookie = cookieStore.get(SESSION_COOKIE_NAME)?.value;
 
-  if (sessionCookie) {
+  // メンテナンス中と状態が不明なときは、DB と Auth に触れず Cookie を消すだけにする（ADR-0004 の 2 節）。
+  // その間のログアウトは監査ログに残らない
+  const touchBackends = isConfirmedOff(await getMaintenanceSnapshot());
+
+  if (sessionCookie && touchBackends) {
     try {
       const decoded = await verifySessionCookie(sessionCookie);
       const staff = decoded.email

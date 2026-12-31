@@ -4,6 +4,7 @@ import { chromium, request, type FullConfig } from "@playwright/test";
 import { getApps, initializeApp } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
 import { E2E_DATABASE_URL } from "./database-url";
+import { writeRawState } from "./maintenance-state";
 
 export const E2E_STAFF_EMAIL = "e2e-staff@fujiarte.local";
 export const AUTH_STATE_PATH = path.join(__dirname, ".auth", "staff.json");
@@ -26,6 +27,9 @@ export default async function globalSetup(config: FullConfig) {
       "FIREBASE_AUTH_EMULATOR_HOST が未設定です。`npm run test:e2e` 経由で実行してください。"
     );
   }
+
+  // メンテナンスの状態は「切」から始める（エミュレーター。e2e/maintenance.spec.ts が切り替える）
+  await writeRawState(JSON.stringify({ version: 1, enabled: false, bypass: [], windows: [] }));
 
   // seed の書き込み先は E2E 用の DB に固定する（シェルの DATABASE_URL を引き継がない）
   execSync("npx tsx e2e/seed.ts", {
