@@ -190,7 +190,7 @@ test("本文の上限: ファイルを受け付けない経路は 1 MB を超え
   expect(res.status()).toBe(413);
 });
 
-type Kind = "staff" | "applicant-line" | "applicant-qr" | "not-executed" | "json";
+type Kind = "staff" | "applicant-line" | "applicant-qr" | "not-executed" | "json" | "action";
 type Entry = [method: string, path: string, kind: Kind, headers?: Record<string, string>, data?: string];
 const IMAGE = "0b6f1c1e-1d2e-4c3b-9a8f-123456789abc.jpg";
 
@@ -213,8 +213,9 @@ const CLOSED: Entry[] = [
   // 画面への送信（GET・HEAD 以外）は「直前の操作は実行されていません」（読み込み直しで二重に送らない）
   ["PUT", "/applicants", "not-executed"],
   ["DELETE", "/applicants", "not-executed"],
-  ["POST", "/applicants", "not-executed", { "next-action": "0".repeat(40), "Content-Type": "text/plain" }, "[]"],
-  ["POST", "/login", "not-executed", { "next-action": "0".repeat(40), "Content-Type": "text/plain" }, "[]"],
+  // JavaScript からの Server Action は、画面が見分けられる目印の文（ADR-0004 の 6 節「実装で決めたこと」3）
+  ["POST", "/applicants", "action", { "next-action": "0".repeat(40), "Content-Type": "text/plain" }, "[]"],
+  ["POST", "/login", "action", { "next-action": "0".repeat(40), "Content-Type": "text/plain" }, "[]"],
   ["POST", "/applicants", "not-executed", { "Content-Type": "application/x-www-form-urlencoded" }, "$ACTION_ID_abc="],
   [
     "POST",
@@ -251,7 +252,7 @@ const CLOSED: Entry[] = [
   ["POST", "/api/jobs/sweep", "json"],
   ["GET", "/api/line-images/not-a-uuid.jpg", "json"],
   ["POST", `/api/line-images/${IMAGE}`, "json"],
-  ["DELETE", "/api/auth/session", "json", { "next-action": "0".repeat(40) }],
+  ["DELETE", "/api/auth/session", "action", { "next-action": "0".repeat(40) }],
 ];
 
 test("DB と Auth に届かない状態で起動し、入なら全入口が表のとおりで、接続は 1 回もない", async ({ playwright }) => {
@@ -279,6 +280,12 @@ test("DB と Auth に届かない状態で起動し、入なら全入口が表�
       expect(res.headers()["x-robots-tag"], label).toBe("noindex");
       expect(Number(res.headers()["retry-after"]), label).toBeGreaterThan(0);
       const body = await res.text();
+      if (kind === "action") {
+        // Next.js が本文を例外の文にするのは、Content-Type がちょうど text/plain のときだけ
+        expect(res.headers()["content-type"], label).toBe("text/plain");
+        expect(body, label).toBe("ats-maintenance");
+        continue;
+      }
       if (kind === "json") {
         expect(res.headers()["content-type"], label).toContain("application/json");
         expect(JSON.parse(body).code, label).toBe("maintenance");

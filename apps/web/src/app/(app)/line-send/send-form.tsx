@@ -6,6 +6,8 @@ import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { startLineBroadcast, type StartBroadcastResult } from "./actions";
+import { GuardMessage } from "@/components/guarded-form";
+import { guardMessage, runGuarded } from "@/lib/maintenance/guard";
 
 type Tag = { id: string; name: string };
 
@@ -26,8 +28,17 @@ export function SendForm({ tags }: { tags: Tag[] }) {
     setShowResult(false);
   };
 
-  const [result, formAction, isPending] = useActionState(async (_: typeof initialState, formData: FormData) => {
-    const res = await startLineBroadcast(formData);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const [result, formAction, isPending] = useActionState(async (prev: typeof initialState, formData: FormData) => {
+    setNotice(null);
+    // 結果が分からないときは、すぐの送り直しを勧めない。同じ操作の ID は変えない（再開後に押し直しても二重にならない）
+    const guarded = await runGuarded(() => startLineBroadcast(formData));
+    if (!guarded.ok) {
+      setNotice(guardMessage(guarded.reason, "line"));
+      return prev;
+    }
+    const res = guarded.value;
     setShowResult(true);
     // 受け付けたら進み具合のページへ（送るのは裏。画面を閉じても止まらない）
     if (res.ok) router.push(`/jobs/${res.jobId}`);
@@ -118,6 +129,7 @@ export function SendForm({ tags }: { tags: Tag[] }) {
           )}
         </div>
       )}
+      {notice && <GuardMessage message={notice} className="text-sm text-foreground" />}
     </form>
   );
 }

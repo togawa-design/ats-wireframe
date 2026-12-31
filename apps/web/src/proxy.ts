@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { SESSION_COOKIE_NAME } from "@/lib/auth-constants";
 import { bodySizeAllowed, classifyMaintenanceRequest, requiresStaffLogin } from "@/lib/maintenance/routing";
-import { maintenanceHtmlResponse, maintenanceJsonResponse } from "@/lib/maintenance/response";
+import { maintenanceActionResponse, maintenanceHtmlResponse, maintenanceJsonResponse } from "@/lib/maintenance/response";
 import { getMaintenanceSnapshot, stateForScreens } from "@/lib/maintenance/state";
 import { BYPASS_COOKIE, BYPASS_HEADER, findValidBypass, isBypassAllowedPath } from "@/lib/maintenance/bypass";
 
@@ -43,16 +43,19 @@ export async function proxy(request: NextRequest) {
     const bypass = cookie ? findValidBypass(state, cookie, new Date()) : null;
     if (bypass) requestHeaders.set(BYPASS_HEADER, bypass.id);
 
+    const isServerAction = request.headers.has("next-action");
     const route = classifyMaintenanceRequest({
       method: request.method,
       pathname,
       accept: request.headers.get("accept"),
-      isServerAction: request.headers.has("next-action"),
+      isServerAction,
     });
     // static と pass は、下のログインの確認の対象外（/api・静的ファイル・通しの入口）なのでそのまま通す
     if (route.type === "static" || route.type === "pass") return next();
     // 通しを持つ人は、スタッフの画面と一部の API だけ通常どおり（下のログインの確認を受ける）
     if (!bypass || !isBypassAllowedPath(pathname)) {
+      // JavaScript からの Server Action には、画面が見分けられる短い文で返す（JavaScript なしのフォームの送信は HTML のまま）
+      if (isServerAction) return maintenanceActionResponse(state, request.method);
       if (route.type === "html") return maintenanceHtmlResponse(state, route.page, request.method);
       return maintenanceJsonResponse(state, request.method);
     }

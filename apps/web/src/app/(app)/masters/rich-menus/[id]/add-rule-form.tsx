@@ -1,4 +1,5 @@
 import { Button } from "@/components/ui/button";
+import { GuardedForm } from "@/components/guarded-form";
 import { addRichMenuRule } from "../actions";
 
 export function AddRuleForm({
@@ -9,7 +10,7 @@ export function AddRuleForm({
   tags: { id: string; name: string }[];
 }) {
   return (
-    <form action={addRichMenuRule.bind(null, richMenuId)} className="flex items-end gap-2">
+    <GuardedForm action={addRichMenuRule.bind(null, richMenuId)} className="flex flex-wrap items-end gap-2">
       <select
         name="tag_id"
         aria-label="追加するタグ"
@@ -24,6 +25,6 @@ export function AddRuleForm({
       <Button type="submit" variant="outline" size="sm">
         ルールを追加
       </Button>
-    </form>
+    </GuardedForm>
   );
 }

@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { ApplicantMaintenanceBanner, ApplicantMaintenanceScreen } from "@/components/applicant-maintenance";
+import { isApplicantMaintenanceError, throwIfFailed } from "@/lib/maintenance/applicant";
 
 type Step = { id: string; name: string; status: "done" | "current" | "upcoming" };
 
@@ -15,7 +17,7 @@ type MyPageData = {
   steps: Step[];
 };
 
-type LoadState = "loading" | "ready" | "error";
+type LoadState = "loading" | "ready" | "error" | "maintenance";
 
 export default function MyPage() {
   const idTokenRef = useRef<string | null>(null);
@@ -26,6 +28,8 @@ export default function MyPage() {
   const [isSaving, setIsSaving] = useState(false);
   const [uploadingKind, setUploadingKind] = useState<"resume" | "photo" | null>(null);
   const [saveMessage, setSaveMessage] = useState("");
+  /** 送ったときにメンテナンス中だった（上部の帯を出す。入力はそのまま。画面の仕様 7.3） */
+  const [maintenance, setMaintenance] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -49,10 +53,7 @@ export default function MyPage() {
         const res = await fetch("/api/mypage/me", {
           headers: { Authorization: `Bearer ${idToken}` },
         });
-        if (!res.ok) {
-          const body = await res.json().catch(() => ({}));
-          throw new Error(body.error ?? "マイページの取得に失敗しました");
-        }
+        await throwIfFailed(res, "マイページの取得に失敗しました");
         const body = (await res.json()) as MyPageData;
         if (cancelled) return;
         setData(body);
@@ -61,7 +62,7 @@ export default function MyPage() {
       } catch (e) {
         if (!cancelled) {
           setErrorMessage(e instanceof Error ? e.message : "マイページの取得に失敗しました");
-          setState("error");
+          setState(isApplicantMaintenanceError(e) ? "maintenance" : "error");
         }
       }
     }
@@ -83,12 +84,12 @@ export default function MyPage() {
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${idToken}` },
         body: JSON.stringify({ phone }),
       });
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error(body.error ?? "保存に失敗しました");
-      }
+      await throwIfFailed(res, "保存に失敗しました");
+      setMaintenance(false);
       setSaveMessage("保存しました");
     } catch (e) {
+      // メンテナンス以外の理由の失敗では、帯を消して通常の表示に戻す
+      setMaintenance(isApplicantMaintenanceError(e));
       setSaveMessage(e instanceof Error ? e.message : "保存に失敗しました");
     } finally {
       setIsSaving(false);
@@ -108,14 +109,15 @@ export default function MyPage() {
         headers: { Authorization: `Bearer ${idToken}` },
         body: formData,
       });
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error(body.error ?? "アップロードに失敗しました");
-      }
+      await throwIfFailed(res, "アップロードに失敗しました");
+      setMaintenance(false);
       setData((prev) =>
         prev ? { ...prev, [kind === "resume" ? "resume_submitted" : "photo_submitted"]: true } : prev
       );
     } catch (e) {
+      // 今の alert でも、メンテナンス中は同じ文言が出る（画面の仕様 7.3）
+      // メンテナンス以外の理由の失敗では、帯を消して通常の表示に戻す
+      setMaintenance(isApplicantMaintenanceError(e));
       alert(e instanceof Error ? e.message : "アップロードに失敗しました");
     } finally {
       setUploadingKind(null);
@@ -125,12 +127,16 @@ export default function MyPage() {
   if (state === "loading") {
     return <CenteredMessage text="読み込み中..." />;
   }
+  if (state === "maintenance") {
+    return <ApplicantMaintenanceScreen />;
+  }
   if (state === "error" || !data) {
     return <CenteredMessage text={errorMessage || "エラーが発生しました"} isError />;
   }
 
   return (
     <div className="mx-auto flex min-h-screen max-w-md flex-col gap-4 bg-background p-4">
+      <ApplicantMaintenanceBanner show={maintenance} />
       <h1 className="text-base font-bold text-foreground">マイページ</h1>
 
       <div className="rounded-lg border border-border bg-card p-4">
@@ -212,7 +218,10 @@ export default function MyPage() {
         >
           変更を保存
         </button>
-        {saveMessage && <p className="mt-2 text-xs text-muted-foreground">{saveMessage}</p>}
+        {saveMessage && (
+          // メンテナンスの案内は応募者向けの 16px・通常の文字色（画面の仕様 11 節）
+          <p className={maintenance ? "mt-2 text-base text-foreground" : "mt-2 text-xs text-muted-foreground"}>{saveMessage}</p>
+        )}
       </div>
     </div>
   );

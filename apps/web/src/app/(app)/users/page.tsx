@@ -1,4 +1,5 @@
 import { redirect } from "next/navigation";
+import { GuardedForm } from "@/components/guarded-form";
 import { prisma } from "@/lib/prisma";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -46,7 +47,7 @@ export default async function UsersPage() {
           <CardTitle className="text-sm">担当者を追加</CardTitle>
         </CardHeader>
         <CardContent>
-          <form action={inviteStaff} className="flex flex-wrap items-end gap-3">
+          <GuardedForm action={inviteStaff} className="flex flex-wrap items-end gap-3">
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="name">氏名</Label>
               <Input id="name" name="name" required className="w-40" />
@@ -84,7 +85,7 @@ export default async function UsersPage() {
               </select>
             </div>
             <Button type="submit">追加</Button>
-          </form>
+          </GuardedForm>
         </CardContent>
       </Card>
 

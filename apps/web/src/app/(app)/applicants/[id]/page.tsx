@@ -1,4 +1,5 @@
 import { notFound } from "next/navigation";
+import { GuardedForm } from "@/components/guarded-form";
 import Link from "next/link";
 import { prisma } from "@/lib/prisma";
 import { requireStaff } from "@/lib/auth";
@@ -117,7 +118,7 @@ export default async function ApplicantDetailPage({ params }: PageProps<"/applic
                 allTags.length === 0 ? (
                   "—"
                 ) : (
-                  <form
+                  <GuardedForm
                     action={updateApplicantTags.bind(null, applicant.id)}
                     className="flex flex-col gap-2"
                   >
@@ -141,7 +142,7 @@ export default async function ApplicantDetailPage({ params }: PageProps<"/applic
                         タグを更新
                       </Button>
                     </div>
-                  </form>
+                  </GuardedForm>
                 )
               ) : applicant.tags.length === 0 ? (
                 "—"
@@ -251,7 +252,7 @@ export default async function ApplicantDetailPage({ params }: PageProps<"/applic
             ))}
           </div>
           {canEdit && (
-            <form
+            <GuardedForm
               action={createCallLog.bind(null, applicant.id)}
               aria-label="架電履歴の登録フォーム"
               className="flex flex-col gap-3 border-t border-border pt-4"
@@ -302,7 +303,7 @@ export default async function ApplicantDetailPage({ params }: PageProps<"/applic
                   記録を追加
                 </Button>
               </div>
-            </form>
+            </GuardedForm>
           )}
         </CardContent>
       </Card>
@@ -424,13 +425,13 @@ function DocumentRow({
         <Badge variant="outline">未提出</Badge>
       )}
       {canEdit && (
-        <form action={uploadAction} className="ml-auto flex items-center gap-2">
+        <GuardedForm action={uploadAction} className="ml-auto flex flex-wrap items-center justify-end gap-2">
           <input type="hidden" name="kind" value={kind} />
           <input type="file" name="file" accept={accept} required className="text-xs" />
           <Button type="submit" variant="outline" size="sm">
             アップロード
           </Button>
-        </form>
+        </GuardedForm>
       )}
     </div>
   );

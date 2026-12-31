@@ -2,7 +2,7 @@ import { redirect } from "next/navigation";
 import { getCurrentStaff } from "@/lib/auth";
 import { Sidebar } from "@/components/sidebar";
 import { LogoutButton } from "@/components/logout-button";
-import { MaintenanceBypassBanner } from "@/components/maintenance-bypass-banner";
+import { MaintenanceBanner } from "@/components/maintenance-banner";
 
 const ROLE_LABELS: Record<string, string> = {
   admin: "管理者",
@@ -23,7 +23,7 @@ export default async function AppLayout({
 
   return (
     <div className="flex h-screen w-full flex-col overflow-hidden bg-background text-foreground">
-      <MaintenanceBypassBanner />
+      <MaintenanceBanner />
       <div className="flex min-h-0 w-full flex-1">
         <Sidebar role={staff.role} />
         <div className="flex min-h-0 flex-1 flex-col">

@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { GuardedForm } from "@/components/guarded-form";
 import { prisma } from "@/lib/prisma";
 import type { BackgroundJob } from "@/generated/prisma/client";
 import { Badge } from "@/components/ui/badge";
@@ -214,15 +215,15 @@ export async function BroadcastJobView({
 
           <div className="flex flex-wrap gap-3">
             {active && (
-              <form action={pauseBroadcast}>
+              <GuardedForm action={pauseBroadcast}>
                 <input type="hidden" name="job_id" value={job.id} />
                 <ConfirmSubmit variant="outline" className="h-11 px-4" pendingLabel="止めています...">
                   一時停止
                 </ConfirmSubmit>
-              </form>
+              </GuardedForm>
             )}
             {job.status === "paused" && (
-              <form action={resumeBroadcast}>
+              <GuardedForm action={resumeBroadcast} kind="line">
                 <input type="hidden" name="job_id" value={job.id} />
                 <ConfirmSubmit
                   className="h-11 px-4"
@@ -231,10 +232,10 @@ export async function BroadcastJobView({
                 >
                   再開する
                 </ConfirmSubmit>
-              </form>
+              </GuardedForm>
             )}
             {job.status === "completed" && job.failed > 0 && !detailsGone && (
-              <form action={retryFailedRecipients}>
+              <GuardedForm action={retryFailedRecipients} kind="line">
                 <input type="hidden" name="job_id" value={job.id} />
                 <ConfirmSubmit
                   variant="outline"
@@ -244,10 +245,10 @@ export async function BroadcastJobView({
                 >
                   失敗した相手にもう一度送る
                 </ConfirmSubmit>
-              </form>
+              </GuardedForm>
             )}
             {(active || job.status === "paused") && (
-              <form action={cancelBroadcast}>
+              <GuardedForm action={cancelBroadcast}>
                 <input type="hidden" name="job_id" value={job.id} />
                 <ConfirmSubmit
                   variant="outline"
@@ -257,7 +258,7 @@ export async function BroadcastJobView({
                 >
                   取り消す
                 </ConfirmSubmit>
-              </form>
+              </GuardedForm>
             )}
             {(job.status === "failed" || job.status === "cancelled") && !isSurvey && (
               <Link href="/line-send" className="inline-block py-3 text-sm text-primary underline-offset-4 hover:underline">
@@ -363,7 +364,7 @@ export async function BroadcastJobView({
                         </TableCell>
                         <TableCell>
                           <div className="flex flex-wrap gap-2">
-                            <form action={resolveUnknownRecipient}>
+                            <GuardedForm action={resolveUnknownRecipient}>
                               <input type="hidden" name="job_id" value={job.id} />
                               <input type="hidden" name="recipient_id" value={row.id} />
                               <input type="hidden" name="op" value="mark_delivered" />
@@ -375,16 +376,16 @@ export async function BroadcastJobView({
                               >
                                 届いていた
                               </ConfirmSubmit>
-                            </form>
+                            </GuardedForm>
                             {canResend && (
-                              <form action={resolveUnknownRecipient}>
+                              <GuardedForm action={resolveUnknownRecipient}>
                                 <input type="hidden" name="job_id" value={job.id} />
                                 <input type="hidden" name="recipient_id" value={row.id} />
                                 <input type="hidden" name="op" value="resend_unknown" />
                                 <ConfirmSubmit variant="outline" className="h-11 px-3" aria-label={`${name}さんに送り直す`}>
                                   送り直す
                                 </ConfirmSubmit>
-                              </form>
+                              </GuardedForm>
                             )}
                           </div>
                         </TableCell>

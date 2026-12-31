@@ -133,7 +133,7 @@ test("しきいを超えると進み具合の画面に移り、できたら CSV 
 
   const { name, body } = await downloadFromScreen(page);
   expect(name).toMatch(/^applicants_\d+\.csv$/);
-  await expect(page.getByRole("status")).toContainText("件のファイルができました");
+  await expect(page.getByRole("main").getByRole("status")).toContainText("件のファイルができました");
 
   const sync = await postForm(context, `${syncUrl}/api/export/applicants`);
   expect(sync.status()).toBe(200);

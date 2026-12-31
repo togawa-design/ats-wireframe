@@ -1,7 +1,9 @@
 "use client";
 
-import { useTransition } from "react";
+import { useState, useTransition } from "react";
 import { Button } from "@/components/ui/button";
+import { GuardMessage } from "@/components/guarded-form";
+import { guardMessage, runGuarded } from "@/lib/maintenance/guard";
 
 export function DeleteButton({
   id,
@@ -13,19 +15,28 @@ export function DeleteButton({
   confirmText?: string;
 }) {
   const [isPending, startTransition] = useTransition();
+  const [message, setMessage] = useState<string | null>(null);
 
   return (
-    <Button
-      variant="ghost"
-      size="sm"
-      disabled={isPending}
-      className="text-destructive hover:text-destructive"
-      onClick={() => {
-        if (!confirm(confirmText)) return;
-        startTransition(() => action(id));
-      }}
-    >
-      削除
-    </Button>
+    <>
+      <Button
+        variant="ghost"
+        size="sm"
+        disabled={isPending}
+        className="text-destructive hover:text-destructive"
+        onClick={() => {
+          if (!confirm(confirmText)) return;
+          setMessage(null);
+          // メンテナンス中は送らない。結果が分からないときは、そう伝える（ADR-0004 の 6 節）
+          startTransition(async () => {
+            const result = await runGuarded(() => action(id));
+            if (!result.ok) setMessage(guardMessage(result.reason));
+          });
+        }}
+      >
+        削除
+      </Button>
+      {message && <GuardMessage message={message} className="text-xs text-foreground" />}
+    </>
   );
 }

@@ -1,4 +1,5 @@
 import { headers } from "next/headers";
+import { GuardedForm } from "@/components/guarded-form";
 import { prisma } from "@/lib/prisma";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -48,7 +49,7 @@ export default async function QRCodesPage() {
             <CardTitle className="text-sm">新規QRコード発行</CardTitle>
           </CardHeader>
           <CardContent>
-            <form action={createQRCode} className="flex flex-col gap-4">
+            <GuardedForm action={createQRCode} className="flex flex-col gap-4">
               <div className="flex flex-wrap items-end gap-3">
                 <div className="flex flex-col gap-1.5">
                   <Label htmlFor="label">ラベル</Label>
@@ -82,7 +83,7 @@ export default async function QRCodesPage() {
               <div>
                 <Button type="submit">発行</Button>
               </div>
-            </form>
+            </GuardedForm>
           </CardContent>
         </Card>
       )}
