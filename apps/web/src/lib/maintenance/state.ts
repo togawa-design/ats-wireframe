@@ -38,6 +38,10 @@ type CacheEntry = {
   expiresAt: number;
   lastKnown: MaintenanceState | null;
   inflight: Promise<MaintenanceSnapshot> | null;
+  /** 読み取りの通し番号。遅れて届いた古い結果で、新しい結果を上書きしないため */
+  seq: number;
+  /** 最後に成功した読み取りの番号 */
+  okSeq: number;
 };
 
 type Reader = (bucket: string, object: string) => Promise<string>;
@@ -118,9 +122,13 @@ function logStateReadFailed(reason: string): void {
 }
 
 async function load(bucket: string, entry: CacheEntry): Promise<MaintenanceSnapshot> {
+  const seq = ++entry.seq;
   const read = reader()(bucket, MAINTENANCE_STATE_OBJECT);
   const accept = (text: string) => {
+    // より新しい読み取りがすでに成功していれば、この結果は使わない
+    if (seq < entry.okSeq) return;
     const state = parseMaintenanceState(text);
+    entry.okSeq = seq;
     entry.lastKnown = state;
     entry.snapshot = { status: "ok", state };
     entry.expiresAt = Date.now() + cacheMs();
@@ -132,12 +140,10 @@ async function load(bucket: string, entry: CacheEntry): Promise<MaintenanceSnaps
       // 時間切れの後に届いた結果も、次のリクエストから使う（ほかの読み取りがまだ始まっていなければ）
       read.then(
         (text) => {
-          if (!entry.inflight) {
-            try {
-              accept(text);
-            } catch {
-              // 形が壊れていれば、次の読み直しで失敗として扱う
-            }
+          try {
+            accept(text);
+          } catch {
+            // 形が壊れていれば、次の読み直しで失敗として扱う
           }
         },
         () => {}
@@ -159,7 +165,7 @@ export async function getMaintenanceSnapshot(): Promise<MaintenanceSnapshot> {
   const g = globalThis as GlobalWithCache;
   let entry = g[GLOBAL_KEY];
   if (!entry) {
-    entry = { snapshot: { status: "failed", lastKnown: null }, expiresAt: 0, lastKnown: null, inflight: null };
+    entry = { snapshot: { status: "failed", lastKnown: null }, expiresAt: 0, lastKnown: null, inflight: null, seq: 0, okSeq: 0 };
     g[GLOBAL_KEY] = entry;
   }
   if (Date.now() < entry.expiresAt) return entry.snapshot;

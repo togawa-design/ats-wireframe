@@ -221,4 +221,23 @@ describe("時間切れの境目と、遅れて届いた結果", () => {
     expect(s.status).toBe("failed");
     expect(isMaintenanceForScreens(s)).toBe(true);
   });
+
+  it("遅れて届いた古い結果は、より新しい成功を上書きしない", async () => {
+    const pending: ((v: string) => void)[] = [];
+    let mode: "hang" | "off" = "hang";
+    __resetMaintenanceStateForTest(() =>
+      mode === "hang" ? new Promise<string>((r) => pending.push(r)) : Promise.resolve(off)
+    );
+    const first = getMaintenanceSnapshot();
+    vi.advanceTimersByTime(8_001);
+    expect((await first).status).toBe("failed");
+    mode = "off";
+    vi.advanceTimersByTime(5_000);
+    expect(isConfirmedOff(await getMaintenanceSnapshot())).toBe(true);
+    // 古い読み取り（入）が今ごろ届く
+    pending[0](on);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(isConfirmedOff(await getMaintenanceSnapshot())).toBe(true);
+  });
 });

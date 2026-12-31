@@ -11,6 +11,6 @@ export async function register() {
   queueMode();
   lineApiBaseUrl();
   const { getMaintenanceSnapshot } = await import("@/lib/maintenance/state");
-  // 読み取りには 2 秒の時間切れがあり、失敗は「不明」として扱われるので、ここでは待つだけ
+  // 初回の読み取りは 8 秒で時間切れになり、失敗は「不明」として扱われるので、ここでは待つだけ（起動は最大 8 秒延びる）
   await getMaintenanceSnapshot();
 }
