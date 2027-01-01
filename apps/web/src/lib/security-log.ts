@@ -50,7 +50,12 @@ export type SecurityEvent =
   | "job.enqueue_failed"
   | "job.sweeper_ran"
   // メンテナンスモード（ADR-0004）
-  | "maintenance.bypass_used";
+  | "maintenance.bypass_used"
+  // メンテナンス中の LINE の受信（ADR-0004 の 4 節）
+  | "line.inbox_stored"
+  | "line.inbox_imported"
+  | "line.inbox_failed"
+  | "line.webhook_rejected";
 
 export type SecurityLogEntry = {
   event: SecurityEvent;
@@ -77,6 +82,11 @@ export type SecurityLogEntry = {
   jobType?: string;
   jobId?: string;
   total?: number;
+  /** LINE の受信の取り込み（ADR-0004）: 記録済みで除いた件数・応募者がいない件数・時間の枠で打ち切ったか・残った一番古いものの経過時間 */
+  duplicate?: number;
+  skipped?: number;
+  truncated?: boolean;
+  oldestFailedHours?: number;
 };
 
 /** 利用者の ID を、照合はできるが元に戻せない値にする（ルール §3.2 の「uid（ハッシュ可）」）。 */
@@ -118,6 +128,10 @@ export async function logSecurityEvent(entry: SecurityLogEntry): Promise<void> {
       jobType: entry.jobType,
       jobId: entry.jobId,
       total: entry.total,
+      duplicate: entry.duplicate,
+      skipped: entry.skipped,
+      truncated: entry.truncated,
+      oldestFailedHours: entry.oldestFailedHours,
       requestId,
       ip,
     };

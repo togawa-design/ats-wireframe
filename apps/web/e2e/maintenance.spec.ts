@@ -246,8 +246,7 @@ const CLOSED: Entry[] = [
   ["GET", "/api/auth/session", "json"],
   ["POST", "/api/maintenance", "json"],
   ["GET", "/api/%6daintenance", "json"],
-  // 中の扱い（PR 5）が入るまでは素通しにしない
-  ["POST", "/api/webhooks/line", "json"],
+  ["GET", "/api/webhooks/line", "json"],
   ["GET", "/api/jobs/worker", "json"],
   ["GET", "/api/jobs/sweep", "json"],
   ["GET", "/api/line-images/not-a-uuid.jpg", "json"],
@@ -325,6 +324,9 @@ test("DB と Auth に届かない状態で起動し、入なら全入口が表�
       const res = await api.post(p, { data: {} });
       expect(res.status(), p).toBe(401);
     }
+    // LINE の Webhook も中の経路に任せる。署名が合わなければ、状態も DB も読まずに 401（ADR-0004 の 4 節）
+    const webhook = await api.post("/api/webhooks/line", { data: { events: [] }, headers: { "x-line-signature": "x" } });
+    expect(webhook.status()).toBe(401);
     // 確認用の通しの入口は通す。公開のオリジンが未設定のサーバーでは、Origin が何でも拒否する
     expect((await api.get("/maintenance/bypass")).status()).toBe(200);
     for (const origin of [base, "null"]) {

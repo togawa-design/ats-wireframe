@@ -83,9 +83,12 @@ export async function POST(request: Request) {
         where: { applicant_id: registrationToken.applicant_id, used_at: null },
         data: { used_at: now },
       });
+      // 同じ LINE アカウントでの登録し直しでは、紐付けた時刻を変えない（メンテナンス中にためた受信の取り込みは、
+      // この時刻より前のイベントを記録しないため。ADR-0004 の 4 節「実装で決めたこと（PR 5）」14）
+      const relink = target?.line_user_id === lineUserId;
       await tx.applicant.update({
         where: { id: registrationToken.applicant_id },
-        data: { line_user_id: lineUserId, line_linked_at: now },
+        data: relink ? { line_user_id: lineUserId } : { line_user_id: lineUserId, line_linked_at: now },
       });
       return true;
     });

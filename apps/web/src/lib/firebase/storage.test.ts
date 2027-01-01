@@ -1,12 +1,14 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const saveMock = vi.fn().mockResolvedValue(undefined);
 const makePublicMock = vi.fn().mockResolvedValue(undefined);
 const existsMock = vi.fn().mockResolvedValue([true]);
 const downloadMock = vi.fn().mockResolvedValue([Buffer.from([9])]);
 const getMetadataMock = vi.fn().mockResolvedValue([{ contentType: "application/pdf" }]);
+const deleteMock = vi.fn().mockResolvedValue(undefined);
 const fileMock = vi.fn(() => ({
   save: saveMock,
+  delete: deleteMock,
   makePublic: makePublicMock,
   exists: existsMock,
   download: downloadMock,
@@ -28,10 +30,15 @@ import {
   OUTBOUND_LINE_IMAGE_NAME,
   readStoredFile,
   uploadApplicantFile,
-  uploadInboundLineImage,
+  saveInboundLineImage,
+  deleteStoredFile,
   uploadOutboundLineImage,
   uploadRichMenuImage,
 } from "./storage";
+
+beforeEach(() => {
+  vi.stubEnv("FIREBASE_STORAGE_BUCKET", "test-bucket");
+});
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -51,20 +58,34 @@ describe("uploadApplicantFile", () => {
   });
 });
 
-describe("uploadInboundLineImage", () => {
-  it("応募者から届いた画像は非公開で保存し、パスを返す", async () => {
+describe("saveInboundLineImage", () => {
+  it("応募者から届いた画像は、イベント ID から決めた場所に非公開で保存し、パスを返す", async () => {
     const buffer = Buffer.from([1, 2, 3]);
 
-    const path = await uploadInboundLineImage("applicant-1", buffer, "image/jpeg");
+    const path = await saveInboundLineImage("applicant-1", "01HZY8Q6X3K4M5N6P7R8S9T0VW", buffer, "image/jpeg");
 
-    expect(path).toMatch(/^line-messages\/applicant-1\/in-\d+-[0-9a-f-]{36}\.jpg$/);
+    expect(path).toBe("line-messages/applicant-1/in-01HZY8Q6X3K4M5N6P7R8S9T0VW.jpg");
     expect(saveMock).toHaveBeenCalledWith(buffer, { contentType: "image/jpeg" });
     expect(makePublicMock).not.toHaveBeenCalled();
   });
 
   it("content-typeがpngならpng拡張子にする", async () => {
-    const path = await uploadInboundLineImage("applicant-1", Buffer.from([1]), "image/png");
+    const path = await saveInboundLineImage("applicant-1", "01HZY8Q6X3K4M5N6P7R8S9T0VW", Buffer.from([1]), "image/png");
     expect(path).toMatch(/\.png$/);
+  });
+
+  it("同じイベントはやり直しても同じ場所（増えない）", async () => {
+    const first = await saveInboundLineImage("a", "01HZY8Q6X3K4M5N6P7R8S9T0VW", Buffer.from([1]), "image/jpeg");
+    const second = await saveInboundLineImage("a", "01HZY8Q6X3K4M5N6P7R8S9T0VW", Buffer.from([1]), "image/jpeg");
+    expect(first).toBe(second);
+  });
+});
+
+describe("deleteStoredFile", () => {
+  it("無くてもよい形で消す", async () => {
+    await deleteStoredFile("line-messages/a/in-x.jpg");
+    expect(fileMock).toHaveBeenCalledWith("line-messages/a/in-x.jpg");
+    expect(deleteMock).toHaveBeenCalledWith({ ignoreNotFound: true });
   });
 });
 
@@ -147,14 +168,6 @@ describe("保存先の境目", () => {
     expect(first).not.toBe(second);
   });
 
-  it("同じ応募者の届いた画像は、同じ時刻でもパスが重ならない", async () => {
-    vi.spyOn(Date, "now").mockReturnValue(1);
-    const first = await uploadInboundLineImage("a", Buffer.from([1]), "image/jpeg");
-    const second = await uploadInboundLineImage("a", Buffer.from([1]), "image/jpeg");
-    vi.mocked(Date.now).mockRestore();
-    expect(first).not.toBe(second);
-  });
-
   it("保存に失敗したら例外にする", async () => {
     saveMock.mockRejectedValueOnce(new Error("save failed"));
     await expect(
@@ -199,7 +212,7 @@ describe("applicantFilePrefixes", () => {
     const file = new File([new Uint8Array(1)], "a", { type: "application/pdf" });
     expect(hit(await uploadApplicantFile("abc", "resume", file))).toBe(true);
     expect(hit(await uploadApplicantFile("abc", "photo", file))).toBe(true);
-    expect(hit(await uploadInboundLineImage("abc", Buffer.from([1]), "image/png"))).toBe(true);
+    expect(hit(await saveInboundLineImage("abc", "01HZY8Q6X3K4M5N6P7R8S9T0VW", Buffer.from([1]), "image/png"))).toBe(true);
     const outbound = await uploadOutboundLineImage(Buffer.from([1]), "image/png");
     expect(hit(`line-outbound/${outbound}`)).toBe(false);
   });

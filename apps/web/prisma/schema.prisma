@@ -587,22 +587,26 @@ enum LineMessageType {
 
 /// LINEチャット履歴テーブル。
 model LineMessage {
-  id           String               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  applicant_id String               @db.Uuid
-  broadcast_id String?              @db.Uuid
-  direction    LineMessageDirection
-  message_type LineMessageType      @default(text)
-  content      String?
-  file_url     String?              @db.VarChar(500)
-  file_name    String?              @db.VarChar(200)
-  is_read      Boolean              @default(false)
-  sent_at      DateTime             @default(now())
+  id               String               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  applicant_id     String               @db.Uuid
+  broadcast_id     String?              @db.Uuid
+  direction        LineMessageDirection
+  message_type     LineMessageType      @default(text)
+  content          String?
+  file_url         String?              @db.VarChar(500)
+  file_name        String?              @db.VarChar(200)
+  is_read          Boolean              @default(false)
+  sent_at          DateTime             @default(now())
+  /// LINE の Webhook のイベント ID（ADR-0004 の 4 節）。受信の重複を除く。送信の行と、この列を足す前の行は NULL
+  webhook_event_id String?              @db.VarChar(64)
 
   applicant Applicant      @relation(fields: [applicant_id], references: [id], onDelete: Cascade)
   broadcast LineBroadcast? @relation(fields: [broadcast_id], references: [id])
 
   // 1 回の一斉送信で同じ相手の履歴を 2 行にしない（ADR-0003。broadcast_id が NULL の行は対象外。索引も兼ねる）
   @@unique([broadcast_id, applicant_id], map: "linemsg_broadcast_applicant_key")
+  // 同じイベントを 2 回記録しない（再送・取り込みのやり直し。NULL は対象外）
+  @@unique([webhook_event_id], map: "linemsg_webhook_event_key")
   @@index([applicant_id, sent_at(sort: Desc)], map: "linemsg_applicant_idx")
   @@index([is_read, direction, sent_at], map: "linemsg_unread_idx")
 }
@@ -658,17 +662,17 @@ model Survey {
 /// 届いたか分からない相手（unknown）は行を残し、担当者が「届いていた」か「送り直す」を選ぶまで次の送信にも入れない。
 /// リマインドは、受付済み（sent）で回答が無く、sent_at から 1 時間たった行が対象（ADR-0003）。
 model SurveyRecipient {
-  id           String                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  survey_id    String                @db.Uuid
-  applicant_id String                @db.Uuid
-  sent_at      DateTime              @default(now())
-  reminded_at  DateTime?
+  id              String                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  survey_id       String                @db.Uuid
+  applicant_id    String                @db.Uuid
+  sent_at         DateTime              @default(now())
+  reminded_at     DateTime?
   /// reminded_at を書いたリマインドのジョブ。送れなかったときは、このジョブが書いた値だけを消す（後の別のジョブの印を消さない）
-  reminded_job_id String?           @db.Uuid
+  reminded_job_id String?               @db.Uuid
   /// 送信の状態。ジョブより前の送信の行は sent
-  status       SurveyRecipientStatus @default(sent)
+  status          SurveyRecipientStatus @default(sent)
   /// 送ったジョブ（ジョブより前の送信は NULL。ジョブの明細を消してもこの行は残す）
-  job_id       String?               @db.Uuid
+  job_id          String?               @db.Uuid
 
   survey    Survey         @relation(fields: [survey_id], references: [id], onDelete: Cascade)
   applicant Applicant      @relation(fields: [applicant_id], references: [id], onDelete: Cascade)

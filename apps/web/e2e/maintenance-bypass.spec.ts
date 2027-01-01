@@ -215,7 +215,7 @@ test("通っている人は保存の操作（Server Action）ができる", asyn
   await expect(banner(page)).toBeVisible();
 });
 
-test("通しがあっても、応募者の入口・Webhook・ジョブ・素通しの経路の Server Action は閉じたまま", async ({ page, context }) => {
+test("通しがあっても、応募者の入口・Webhook とジョブの GET・素通しの経路の Server Action は閉じたまま", async ({ page, context }) => {
   const { value } = issue();
   await waitForStatus(value, 200);
   await setBypass(context, value);
@@ -223,14 +223,14 @@ test("通しがあっても、応募者の入口・Webhook・ジョブ・素通�
     ["GET", "/line/mypage"], ["GET", "/line/register?token=x"], ["GET", "/line/survey"], ["POST", "/line/register"],
     ["GET", "/api/qr/abc"], ["GET", "/api/mypage/me"], ["POST", "/api/mypage/profile"], ["POST", "/api/mypage/documents"],
     ["GET", "/api/survey/abc"], ["POST", "/api/survey/abc/respond"], ["POST", "/api/line/register"],
-    ["POST", "/api/webhooks/line"], ["GET", "/api/jobs/worker"], ["GET", "/api/jobs/sweep"],
+    ["GET", "/api/webhooks/line"], ["GET", "/api/jobs/worker"], ["GET", "/api/jobs/sweep"],
     ["GET", "/unknown"],
   ] as const) {
     const res = await page.request.fetch(p, { method });
     expect(res.status(), `${method} ${p}`).toBe(503);
   }
-  // ワーカーと掃除役の POST は、通しに関係なく中の経路が受ける（PR 4）。OIDC のトークンがないので 401
-  for (const p of ["/api/jobs/worker", "/api/jobs/sweep"]) {
+  // ワーカー・掃除役・LINE の Webhook の POST は、通しに関係なく中の経路が受ける（PR 4・5）。トークン・署名がないので 401
+  for (const p of ["/api/jobs/worker", "/api/jobs/sweep", "/api/webhooks/line"]) {
     expect((await page.request.post(p, { data: {} })).status(), p).toBe(401);
   }
   for (const [method, p] of [["GET", "/api/maintenance"], ["GET", "/maintenance/bypass"], ["POST", "/maintenance/bypass"]] as const) {
