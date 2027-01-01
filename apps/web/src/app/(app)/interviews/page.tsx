@@ -21,6 +21,7 @@ import { accessibleApplicantWhere } from "@/lib/applicant-access";
 import { cursorArgs, pageHref, parseCursor, splitPage } from "@/lib/pagination";
 import { PageNav } from "@/components/page-nav";
 import { CandidatePicker } from "./candidate-picker";
+import { formatJst } from "@/lib/jst";
 
 export default async function InterviewsPage({ searchParams }: PageProps<"/interviews">) {
   const staff = await requireStaff();
@@ -158,7 +159,7 @@ export default async function InterviewsPage({ searchParams }: PageProps<"/inter
                     {interview.interviewer.name}
                   </TableCell>
                   <TableCell className="text-sm text-muted-foreground">
-                    {interview.scheduled_at.toLocaleString("ja-JP")}
+                    {formatJst(interview.scheduled_at)}
                   </TableCell>
                   <TableCell className="text-sm text-muted-foreground">
                     {interview.score ? `${interview.score}/5` : "—"}

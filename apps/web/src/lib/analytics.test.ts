@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Mock } from "vitest";
 import { mockDeep, mockReset, type DeepMockProxy } from "vitest-mock-extended";
 import type { PrismaClient } from "@/generated/prisma/client";
@@ -12,6 +12,8 @@ import {
   countOfferAndAcceptanceSelections,
   iterateApplicantsForExport,
   iterateOfferAndAcceptanceSelections,
+  parseFromDate,
+  parseToDate,
 } from "./analytics";
 
 vi.mock("@/lib/prisma", () => ({
@@ -549,4 +551,53 @@ describe("iterateOfferAndAcceptanceSelections", () => {
 
     expect(args(0).take).toBe(1000);
   });
+});
+
+describe("FR103: 画面で選んだ期間は日本時間の日付（サーバーの時間帯が UTC）", () => {
+  // 本番（Cloud Run）と同じ UTC にして確かめる。手元の時間帯（日本）だと、時差なしの読み方でも通ってしまう
+  beforeEach(() => {
+    vi.stubEnv("TZ", "UTC");
+    expect(new Date(2027, 0, 1).getTimezoneOffset()).toBe(0);
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  /** 画面の開始日・終了日から、実際に問い合わせに付く登録日時の条件を取り出す */
+  async function createdAtCondition(from?: string, to?: string) {
+    (prismaMock.applicant.groupBy as unknown as Mock).mockResolvedValue([]);
+    await getSchoolBreakdown({ from: parseFromDate(from), to: parseToDate(to) });
+    return (prismaMock.applicant.groupBy as unknown as Mock).mock.calls.at(-1)![0].where.created_at as { gte?: Date; lte?: Date } | undefined;
+  }
+
+  it.each([
+    ["開始日の前日 23:59:59.999", "2027-01-14T23:59:59.999+09:00", false],
+    ["開始日の 0:00", "2027-01-15T00:00:00.000+09:00", true],
+    ["開始日の 8:59（UTC では前の日）", "2027-01-15T08:59:00.000+09:00", true],
+    ["終了日の 23:00", "2027-01-31T23:00:00.000+09:00", true],
+    ["終了日の 23:59:59.999", "2027-01-31T23:59:59.999+09:00", true],
+    ["終了日の翌日の 0:00", "2027-02-01T00:00:00.000+09:00", false],
+    ["終了日の翌日の 8:00（UTC ではまだ終了日）", "2027-02-01T08:00:00.000+09:00", false],
+  ])("%s の応募", async (_label, appliedAt, included) => {
+    const cond = await createdAtCondition("2027-01-15", "2027-01-31");
+    const t = new Date(appliedAt).getTime();
+
+    expect(t >= cond!.gte!.getTime() && t <= cond!.lte!.getTime()).toBe(included);
+  });
+
+  it("開始日と終了日が同じなら、その日の 24 時間", async () => {
+    expect(await createdAtCondition("2027-01-01", "2027-01-01")).toEqual({
+      gte: new Date("2026-12-31T15:00:00.000Z"),
+      lte: new Date("2027-01-01T14:59:59.999Z"),
+    });
+  });
+
+  it.each([undefined, "", "abc", "2027-02-30", "2027-13-01", "2027-1-5"])(
+    "不正な日付（%s）は、期間の条件を付けない",
+    async (value) => {
+      expect(parseFromDate(value)).toBeUndefined();
+      expect(parseToDate(value)).toBeUndefined();
+      expect(await createdAtCondition(value, value)).toBeUndefined();
+    }
+  );
 });

@@ -77,7 +77,7 @@ describe("handleExportPost のしきい", () => {
 
     expect(vi.mocked(createExportJob).mock.calls[0][3]).toEqual({ from: "2026-01-01" });
     expect(vi.mocked(countOfferAndAcceptanceSelections).mock.calls[0]).toEqual([
-      { positionType: "sogo", from: new Date("2026-01-01T00:00:00.000Z"), to: undefined },
+      { positionType: "sogo", from: new Date("2026-01-01T00:00:00.000+09:00"), to: undefined },
       11,
     ]);
   });

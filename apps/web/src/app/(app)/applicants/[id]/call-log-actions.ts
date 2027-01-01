@@ -1,5 +1,6 @@
 "use server";
 
+import { parseJstDateTimeLocal } from "@/lib/jst";
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { getCurrentStaff } from "@/lib/auth";
@@ -21,8 +22,9 @@ export async function createCallLog(applicantId: string, formData: FormData) {
   if (!calledAtRaw) throw new Error("架電日時を入力してください");
   if (!result) throw new Error("架電結果を選択してください");
 
-  const calledAt = new Date(calledAtRaw);
-  if (Number.isNaN(calledAt.getTime())) throw new Error("架電日時が不正です");
+  // 画面の入力は時差を持たないので、日本時間として読む（サーバーの時刻の設定に左右されない）
+  const calledAt = parseJstDateTimeLocal(calledAtRaw);
+  if (!calledAt) throw new Error("架電日時が不正です");
 
   await prisma.callLog.create({
     data: {

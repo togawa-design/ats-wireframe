@@ -13,6 +13,7 @@ import {
 import { requireStaff } from "@/lib/auth";
 import { isAdmin } from "@/lib/permissions";
 import { logPermissionDenied } from "@/lib/security-log";
+import { formatJstWithSeconds } from "@/lib/jst";
 
 const ACTION_LABELS: Record<string, string> = {
   login: "ログイン",
@@ -73,10 +74,7 @@ export default async function AuditLogsPage() {
               {logs.map((log) => (
                 <TableRow key={log.id}>
                   <TableCell className="text-sm text-muted-foreground">
-                    {new Intl.DateTimeFormat("ja-JP", {
-                      dateStyle: "short",
-                      timeStyle: "medium",
-                    }).format(log.created_at)}
+                    {formatJstWithSeconds(log.created_at)}
                   </TableCell>
                   <TableCell className="text-sm">{log.staff.name}</TableCell>
                   <TableCell>

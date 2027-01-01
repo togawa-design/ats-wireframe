@@ -138,8 +138,8 @@ describe("POST /api/export/applicants の書き出しの中身(分割して流�
 
     expect(lines).toHaveLength(4);
     expect(lines[0]).toBe(HEADER);
-    expect(lines[1]).toMatch(/^架空,n1,n1@example\.com,架空大学,[^,]+,[^,]+,書類選考,2026-01-02T03:04:05\.000Z$/);
-    expect(lines[2]).toMatch(/^架空,n2,n2@example\.com,,[^,]+,[^,]+,,2026-01-02T03:04:05\.000Z$/);
+    expect(lines[1]).toMatch(/^架空,n1,n1@example\.com,架空大学,[^,]+,[^,]+,書類選考,2026-01-02T12:04:05\.000\+09:00$/);
+    expect(lines[2]).toMatch(/^架空,n2,n2@example\.com,,[^,]+,[^,]+,,2026-01-02T12:04:05\.000\+09:00$/);
     expect(lines[3]).toMatch(/^架空,"改\r行",n3@example\.com,/);
   });
 

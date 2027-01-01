@@ -12,6 +12,7 @@ import {
 } from "@/lib/permissions";
 import { APPLICANT_ACCESS_DENIED, accessibleApplicantWhere, assertSelectionsAccessible } from "@/lib/applicant-access";
 import { isUuid } from "@/lib/uuid";
+import { parseJstDateTimeLocal } from "@/lib/jst";
 import { logPermissionDenied } from "@/lib/security-log";
 
 export async function createInterview(formData: FormData) {
@@ -28,6 +29,9 @@ export async function createInterview(formData: FormData) {
   if (!selection_id) throw new Error("応募者(選考)を選択してください");
   if (!interviewer_id) throw new Error("面接官を選択してください");
   if (!scheduledAtRaw) throw new Error("面接予定日時を入力してください");
+  // 画面の入力は時差を持たないので、日本時間として読む（サーバーの時刻の設定に左右されない）
+  const scheduledAt = parseJstDateTimeLocal(scheduledAtRaw);
+  if (!scheduledAt) throw new Error("面接予定日時が不正です");
 
   const scoreRaw = String(formData.get("score") ?? "").trim();
   const notes = String(formData.get("notes") ?? "").trim();
@@ -50,7 +54,7 @@ export async function createInterview(formData: FormData) {
       selection_id,
       stage_id: selection.current_stage_id,
       interviewer_id,
-      scheduled_at: new Date(scheduledAtRaw),
+      scheduled_at: scheduledAt,
       score: scoreRaw ? Number(scoreRaw) : null,
       notes: notes || null,
     },

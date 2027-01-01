@@ -42,6 +42,8 @@ test("面接記録を登録して一覧に表示され、削除できる", async
   const row = page.getByRole("row").filter({ hasText: `${lastName} ${firstName}` });
   await expect(row).toBeVisible();
   await expect(row.getByText("4/5")).toBeVisible();
+  // 入力した日本時間のまま表示される（サーバーの時間帯に左右されない）
+  await expect(row.getByText("2027/01/15 10:00")).toBeVisible();
 
   page.on("dialog", (dialog) => dialog.accept());
   await row.getByRole("button", { name: "削除" }).click();

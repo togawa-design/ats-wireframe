@@ -18,6 +18,7 @@ import { LineSendForm } from "./line-send-form";
 import { createCallLog } from "./call-log-actions";
 import { CallStatusSelect, CALL_STATUS_LABELS } from "./call-status-select";
 import { updateApplicantTags } from "./tag-actions";
+import { formatJst } from "@/lib/jst";
 
 const APPLICANT_TYPE_LABELS: Record<string, string> = {
   new_grad: "新卒",
@@ -176,10 +177,7 @@ export default async function ApplicantDetailPage({ params }: PageProps<"/applic
               >
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-xs text-muted-foreground">
-                    {new Intl.DateTimeFormat("ja-JP", {
-                      dateStyle: "short",
-                      timeStyle: "short",
-                    }).format(entry.changed_at)}
+                    {formatJst(entry.changed_at)}
                   </span>
                   <span>
                     {entry.from_stage?.name ?? "(登録時)"} → {entry.to_stage.name}
@@ -239,10 +237,7 @@ export default async function ApplicantDetailPage({ params }: PageProps<"/applic
               >
                 <div className="flex flex-wrap items-center gap-2 text-muted-foreground">
                   <span>
-                    {new Intl.DateTimeFormat("ja-JP", {
-                      dateStyle: "short",
-                      timeStyle: "short",
-                    }).format(log.called_at)}
+                    {formatJst(log.called_at)}
                   </span>
                   <Badge variant="secondary">{log.result}</Badge>
                   <span className="text-xs">{log.staff.name}</span>
@@ -366,9 +361,7 @@ function MessageBubble({
         <p className="whitespace-pre-wrap">{message.content}</p>
       )}
       <p className="mt-1 text-[10px] opacity-70">
-        {new Intl.DateTimeFormat("ja-JP", { dateStyle: "short", timeStyle: "short" }).format(
-          message.sent_at
-        )}
+        {formatJst(message.sent_at)}
       </p>
     </div>
   );
