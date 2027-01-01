@@ -488,7 +488,7 @@
         </tbody>
       </table>
       <div class="info-box">本番（Cloud Run の上）では、<code>MAINTENANCE_STATE_BUCKET</code> と <code>LINE_INBOX_BUCKET</code> のどちらかが欠けているか、状態・受信・書類の 3 つのバケットのどれかが同じ名前だと、起動を止める。デプロイより前に両方をそろえる。</div>
-      <div class="info-box">秘密の値（DB の接続情報、LINE のチャネルシークレット・アクセストークンなど）は Secret Manager に置き、Cloud Run のサービスの設定から参照する。シークレットの名前と環境変数との対応は、公開のリポジトリに書かない（インフラの台帳で管理）。</div>
+      <div class="info-box">秘密の値（DB の接続情報、LINE のチャネルシークレット・アクセストークンなど）は Secret Manager に置き、Cloud Run のサービスの設定から参照する。シークレットの名前と環境変数との対応は、公開のリポジトリに書かない（インフラの台帳で管理）。アプリが読む環境変数名の一覧は <code>apps/web/.env.example</code> を参照。</div>
       <div class="warn-box">秘密の値を入れる環境変数に <code>NEXT_PUBLIC_</code> を付けてはいけない（クライアントに露出する）。</div>
     </div>
 
