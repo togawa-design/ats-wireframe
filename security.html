@@ -92,8 +92,8 @@
 <div class="page">
   <h1>新卒採用管理システム（ATS）セキュリティ設計書</h1>
   <div class="meta">
-    <span>v0.4</span>
-    <span>2026-07-21</span>
+    <span>v0.5</span>
+    <span>2027-01-01</span>
     <span>ステータス：設計中</span>
   </div>
 
@@ -558,19 +558,16 @@
     </div>
 
     <div class="section">
-      <h2>秘密情報管理（シークレット一覧）</h2>
+      <h2>秘密情報管理</h2>
       <table>
-        <thead><tr><th style="width:220px;">シークレット名</th><th>内容</th><th style="width:100px;">保存場所</th></tr></thead>
+        <thead><tr><th style="width:220px;">秘密の種類</th><th>内容</th><th style="width:100px;">保存場所</th></tr></thead>
         <tbody>
-          <tr><td><code>DATABASE_URL</code></td><td>Cloud SQL 接続文字列（DBパスワード含む）</td><td><span class="badge badge-infra">Secret Manager</span></td></tr>
-          <tr><td><code>LINE_CHANNEL_SECRET</code></td><td>LINE Messaging API チャネルシークレット</td><td><span class="badge badge-infra">Secret Manager</span></td></tr>
-          <tr><td><code>LINE_CHANNEL_ACCESS_TOKEN</code></td><td>LINE Messaging API アクセストークン</td><td><span class="badge badge-infra">Secret Manager</span></td></tr>
-          <tr><td><code>FIREBASE_SERVICE_ACCOUNT</code></td><td>Firebase Admin SDK サービスアカウントキー</td><td><span class="badge badge-infra">Secret Manager</span></td></tr>
-          <tr><td><code>GAROON_API_TOKEN</code></td><td>ガルーン REST API トークン</td><td><span class="badge badge-infra">Secret Manager</span></td></tr>
-          <tr><td><code>CYBERMAIL_SMTP_PASSWORD</code></td><td>サイバーメール SMTP 認証パスワード</td><td><span class="badge badge-infra">Secret Manager</span></td></tr>
-          <tr><td><code>SALESFORCE_CLIENT_SECRET</code></td><td>Salesforce Connected App クライアントシークレット</td><td><span class="badge badge-infra">Secret Manager</span></td></tr>
+          <tr><td>DB の接続情報</td><td>Cloud SQL の接続文字列（DB のパスワードを含む）</td><td><span class="badge badge-infra">Secret Manager</span></td></tr>
+          <tr><td>LINE の認証情報</td><td>Messaging API のチャネルシークレット・アクセストークン</td><td><span class="badge badge-infra">Secret Manager</span></td></tr>
+          <tr><td>外部連携の認証情報</td><td>ガルーンの API トークン、SMTP の認証情報、Salesforce のクライアントシークレット</td><td><span class="badge badge-infra">Secret Manager</span></td></tr>
         </tbody>
       </table>
+      <div class="info-box">シークレットの名前と環境変数との対応は、公開のリポジトリに書かない（インフラの台帳で管理）。Firebase Admin SDK は、実行用のサービスアカウントの権限で動かす（サービスアカウントの鍵ファイルは作らない）。</div>
       <div class="info-box">🔒 上記のいずれも <code>.env</code> ファイルや git リポジトリにコミットしてはならない。<code>.gitignore</code> に <code>.env*</code> を追加し、<code>git-secrets</code> または GitHub の Secret Scanning を有効にする。</div>
     </div>
 
@@ -845,6 +842,10 @@ service firebase.storage {
       <table>
         <thead><tr><th style="width:100px;">日付</th><th style="width:60px;">Ver</th><th>変更内容</th></tr></thead>
         <tbody>
+          <tr>
+            <td>2027-01-01</td><td>v0.5</td>
+            <td>秘密情報の一覧から、シークレットの名前を外して種類だけにした。Firebase Admin SDK の鍵の行を、実行用のサービスアカウントの権限で動かす形に直した（鍵ファイルは作らない）。</td>
+          </tr>
           <tr>
             <td>2027-01-01</td><td>v0.4</td>
             <td>メンテナンス中の LINE の受信を、専用の非公開のバケットにためて後で取り込む置き場所と保持期間、届いた画像の保存先と大きさの上限を書いた（ADR-0004）。</td>
