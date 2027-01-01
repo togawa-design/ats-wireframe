@@ -14,7 +14,7 @@ stub("next/headers", { headers: async () => new Headers() });
 
 type Input = {
   run: string;
-  mode: "claim" | "samekey" | "sweeper" | "deletion" | "resurrect" | "ui-seed" | "ui-state" | "cleanup" | "perf-seed" | "perf" | "perf-cleanup";
+  mode: "claim" | "samekey" | "sweeper" | "maintenance" | "deletion" | "resurrect" | "ui-seed" | "ui-state" | "cleanup" | "perf-seed" | "perf" | "perf-cleanup";
   key?: string;
   role?: "recruiter" | "viewer";
   access?: "both" | "sogo";
@@ -24,7 +24,7 @@ const input = JSON.parse(process.env.EXPORT_JOBS_DB!) as Input;
 const prefix = `e2e-jobs-${input.run}-`;
 
 // 掃除役・作成の確認では、キューに積んだ内容を控えるだけにする
-const enqueued: { jobId: string; seq: number; attempt: number }[] = [];
+const enqueued: { jobId: string; seq: number; attempt: number; nonce?: number }[] = [];
 // 占有の確認では、ファイルは作らずに回数と行数だけを数える（perf は本物の Storage エミュレーターに書く）
 let writes = 0;
 let duringWrite: (path: string) => Promise<void> = async () => {};
@@ -181,6 +181,76 @@ async function main() {
       };
     }
     return { state, resumed: results[0].resumed + results[1].resumed, failed: results[0].failed + results[1].failed, files: files.size };
+  }
+
+  /** メンテナンスを切った後の掃除役（ADR-0004 の 5 節）。32 時間の停止が 30 秒前に終わった形にする */
+  async function maintenance() {
+    const { runSweep } = await import("../src/lib/jobs/sweeper");
+    const staff = await createStaff("admin");
+    const ago = (ms: number) => new Date(Date.now() - ms);
+    const M = 60_000;
+    const H = 60 * M;
+    const windows = [{ startedAt: ago(32 * H).toISOString(), endedAt: ago(30_000).toISOString() }];
+    const jobs = {
+      // 停止中に止まったもの。回数が上限の手前でも失敗にしない
+      running: await createJob(staff.id, { status: "running", lease_until: ago(31 * H), updated_at: ago(31 * H), attempts: 4, next_seq: 3 }),
+      // STALL_MS（5 分）より新しくても、終了より前なら待たずに拾う
+      queuedRecent: await createJob(staff.id, { updated_at: ago(2 * M), created_at: ago(2 * M) }),
+      // 40 時間前に作成 → 停止を除くと 8 時間
+      queued40h: await createJob(staff.id, { updated_at: ago(31 * H), created_at: ago(40 * H) }),
+      // 60 時間前に作成 → 停止を除いても 28 時間
+      queued60h: await createJob(staff.id, { updated_at: ago(31 * H), created_at: ago(60 * H) }),
+      afterEnd: await createJob(staff.id, { status: "running", lease_until: ago(1000), updated_at: ago(10_000), attempts: 1 }),
+      leased: await createJob(staff.id, { status: "running", lease_until: new Date(Date.now() + M), updated_at: ago(31 * H), attempts: 1 }),
+      paused: await createJob(staff.id, { status: "paused", updated_at: ago(31 * H), created_at: ago(40 * H), attempts: 2 }),
+    };
+    // 1 回の上限（100 件）を超える件数。全部が回数の上限の手前
+    const BULK = 250;
+    await prisma.backgroundJob.createMany({
+      data: Array.from({ length: BULK }, (_, i) => ({
+        type: "export_applicants" as const,
+        created_by: staff.id,
+        idempotency_key: crypto.randomUUID(),
+        status: "running" as const,
+        attempts: 4,
+        lease_until: ago(20 * H),
+        updated_at: ago(20 * H - i),
+      })),
+    });
+    const named = new Set(Object.values(jobs).map((j) => j.id));
+    const pending = () =>
+      prisma.backgroundJob.count({ where: { created_by: staff.id, updated_at: { lt: new Date(windows[0].endedAt) }, status: { in: ["queued", "running"] }, lease_until: { lt: new Date() } } });
+    const sweepMs: number[] = [];
+    let failed = 0;
+    for (let i = 0; i < 10 && (i === 0 || (await pending()) > 0); i++) {
+      const t = performance.now();
+      failed += (await runSweep(new Date(), windows)).failed;
+      sweepMs.push(Math.round(performance.now() - t));
+    }
+    const state: Record<string, object> = {};
+    for (const [name, job] of Object.entries(jobs)) {
+      const after = await get(job.id);
+      const tasks = enqueued.filter((e) => e.jobId === job.id);
+      state[name] = {
+        status: after.status,
+        attempts: after.attempts,
+        enqueued: tasks.map((e) => `${e.seq}-${e.attempt}${e.nonce ? "-nonce" : ""}`),
+      };
+    }
+    const bulk = await prisma.backgroundJob.findMany({ where: { created_by: staff.id, id: { notIn: [...named] } } });
+    const perJob = bulk.map((j) => enqueued.filter((e) => e.jobId === j.id).length);
+    return {
+      state,
+      failed,
+      bulk: {
+        n: bulk.length,
+        attempts: [...new Set(bulk.map((j) => j.attempts))],
+        status: [...new Set(bulk.map((j) => j.status))],
+        enqueuedPerJob: [...new Set(perJob)],
+      },
+      sweeps: sweepMs.length,
+      maxSweepMs: Math.max(...sweepMs),
+    };
   }
 
   /** 作成中の応募者の削除: 作り直し、後片付けは作成中の行を触らない。完了後の削除はファイルを消し、ダウンロードの判定で拒否する */
@@ -347,6 +417,8 @@ async function main() {
         return await samekey();
       case "sweeper":
         return await sweeper();
+      case "maintenance":
+        return await maintenance();
       case "deletion":
         return await deletion();
       case "resurrect":

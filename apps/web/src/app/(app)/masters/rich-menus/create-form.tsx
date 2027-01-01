@@ -11,20 +11,29 @@ import {
   RICH_MENU_LAYOUT_KEYS,
   type RichMenuLayoutKey,
 } from "@/lib/line/rich-menu-layouts";
+import { GuardMessage } from "@/components/guarded-form";
+import { guardMessage, runGuarded } from "@/lib/maintenance/guard";
 
 /** FR034: リッチメニューの下書きを作成するフォーム(レイアウトに応じてエリア数が変わる)。 */
 export function CreateRichMenuForm() {
   const router = useRouter();
   const [layout, setLayout] = useState<RichMenuLayoutKey>("one");
   const [isPending, startTransition] = useTransition();
+  const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const formData = new FormData(e.currentTarget);
     setError(null);
+    setNotice(null);
     startTransition(async () => {
-      const result = await createRichMenu(formData);
+      const guarded = await runGuarded(() => createRichMenu(formData));
+      if (!guarded.ok) {
+        setNotice(guardMessage(guarded.reason));
+        return;
+      }
+      const result = guarded.value;
       if (!result.ok) {
         setError(result.error);
         return;
@@ -103,6 +112,7 @@ export function CreateRichMenuForm() {
           下書きとして作成
         </Button>
         {error && <span className="text-xs text-destructive">{error}</span>}
+        {notice && <GuardMessage message={notice} className="text-xs text-foreground" />}
       </div>
     </form>
   );

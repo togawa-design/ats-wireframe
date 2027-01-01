@@ -17,6 +17,8 @@ import { ResultSelect } from "./result-select";
 import { RESULT_LABELS } from "./result-labels";
 import { bulkSetResult } from "./actions";
 import type { SelectionResult } from "@/generated/prisma/client";
+import { GuardMessage } from "@/components/guarded-form";
+import { guardMessage, runGuarded } from "@/lib/maintenance/guard";
 
 export type SelectionRow = {
   id: string;
@@ -41,6 +43,7 @@ export function SelectionsListView({
   const [bulkResult, setBulkResult] = useState<SelectionResult>("passed");
   const [isPending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
   function toggle(id: string) {
     setSelectedIds((prev) => {
@@ -62,9 +65,15 @@ export function SelectionsListView({
 
   function applyBulk() {
     setError(null);
+    setNotice(null);
     startTransition(async () => {
       try {
-        await bulkSetResult(Array.from(selectedIds), bulkResult);
+        // メンテナンス中は送らない。結果が分からないときは選んだ行を残して知らせる（ADR-0004 の 6 節）
+        const guarded = await runGuarded(() => bulkSetResult(Array.from(selectedIds), bulkResult));
+        if (!guarded.ok) {
+          setNotice(guardMessage(guarded.reason));
+          return;
+        }
         setSelectedIds(new Set());
       } catch (e) {
         setError(e instanceof Error ? e.message : "一括変更に失敗しました");
@@ -101,6 +110,7 @@ export function SelectionsListView({
               選択した応募者に一括適用
             </Button>
             {error && <span className="text-xs text-destructive">{error}</span>}
+            {notice && <GuardMessage message={notice} className="text-xs text-foreground" />}
           </CardContent>
         </Card>
       )}

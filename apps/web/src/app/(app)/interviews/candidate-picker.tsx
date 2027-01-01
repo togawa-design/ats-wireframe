@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, useTransition } from "react";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { searchInterviewCandidates, type InterviewCandidate } from "./actions";
+import { refreshMaintenanceStatus } from "@/lib/maintenance/client-status";
 
 type Result = { query: string; candidates: InterviewCandidate[] } | { query: string; error: string };
 
@@ -29,6 +30,8 @@ export function CandidatePicker() {
         if (id !== latest.current) return;
         setResult(res.ok ? { query: q, candidates: res.candidates } : { query: q, error: res.error });
       } catch {
+        // メンテナンスに入っていれば、上部の帯で知らせる（検索は結果を変えないので、文はそのまま。画面の仕様 7.2）
+        void refreshMaintenanceStatus();
         if (id === latest.current) setResult({ query: q, error: "探せませんでした。もう一度お試しください" });
       }
     });

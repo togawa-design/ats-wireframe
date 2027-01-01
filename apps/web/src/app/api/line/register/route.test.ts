@@ -105,6 +105,26 @@ describe("POST /api/line/register", () => {
     });
   });
 
+  it("同じ LINE アカウントで登録し直したときは、紐付けた時刻を変えない", async () => {
+    prismaMock.lineRegistrationToken.findUnique.mockResolvedValue({
+      token: "t",
+      applicant_id: "applicant-1",
+      used_at: null,
+      expires_at: new Date(Date.now() + 10000),
+    } as never);
+    prismaMock.applicant.findUnique
+      .mockResolvedValueOnce({ id: "applicant-1" } as never)
+      .mockResolvedValueOnce({ line_user_id: "U1" } as never);
+
+    const res = await POST(makeRequest({ token: "t" }));
+
+    expect(res.status).toBe(200);
+    expect(prismaMock.applicant.update).toHaveBeenCalledWith({
+      where: { id: "applicant-1" },
+      data: { line_user_id: "U1" },
+    });
+  });
+
   it("トークンが存在しなければ404", async () => {
     prismaMock.lineRegistrationToken.findUnique.mockResolvedValue(null);
     const res = await POST(makeRequest({ token: "t" }));

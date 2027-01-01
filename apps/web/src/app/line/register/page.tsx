@@ -2,8 +2,10 @@
 
 import { Suspense, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
+import { ApplicantMaintenanceScreen } from "@/components/applicant-maintenance";
+import { isApplicantMaintenanceError, throwIfFailed } from "@/lib/maintenance/applicant";
 
-type Status = "loading" | "success" | "error";
+type Status = "loading" | "success" | "error" | "maintenance";
 
 export default function LineRegisterPage() {
   return (
@@ -46,10 +48,7 @@ function LineRegisterContent() {
           headers: { "Content-Type": "application/json", Authorization: `Bearer ${idToken}` },
           body: JSON.stringify({ token }),
         });
-        if (!res.ok) {
-          const body = await res.json().catch(() => ({}));
-          throw new Error(body.error ?? "連携に失敗しました");
-        }
+        await throwIfFailed(res, "連携に失敗しました");
 
         if (!cancelled) {
           setStatus("success");
@@ -57,7 +56,7 @@ function LineRegisterContent() {
         }
       } catch (e) {
         if (!cancelled) {
-          setStatus("error");
+          setStatus(isApplicantMaintenanceError(e) ? "maintenance" : "error");
           setMessage(e instanceof Error ? e.message : "連携に失敗しました");
         }
       }
@@ -68,6 +67,8 @@ function LineRegisterContent() {
       cancelled = true;
     };
   }, [token]);
+
+  if (status === "maintenance") return <ApplicantMaintenanceScreen />;
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-background p-6 text-center">

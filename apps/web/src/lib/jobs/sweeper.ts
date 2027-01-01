@@ -7,12 +7,19 @@ import { isLineJobType, LINE_JOB_TYPES } from "./line-job-types";
 import { deleteExportCsv } from "./export-storage";
 import { enqueueJobStep } from "./queue";
 import { logJobFailed, removeExportFile } from "./runner";
+import { lastWindowEnd, waitedExcludingMaintenance } from "@/lib/maintenance/jobs";
+import type { MaintenanceWindow } from "@/lib/maintenance/state-schema";
 
 /** 1 回の掃除で扱う件数の上限（ADR-0003 の計算量: 1 回の件数に上限を付ける） */
 const BATCH = 100;
 /** 送信先の明細を 1 回の DELETE で消す件数と、1 回の掃除で消す件数の上限 */
 const RECIPIENT_DELETE_CHUNK = 5000;
 const RECIPIENT_DELETE_MAX = 50_000;
+/**
+ * メンテナンスを切った後、各インスタンスが持つ状態（15 秒）が切に変わるまでの猶予。
+ * この間に積み直して、まだ入の値を持つインスタンスに後回しにされたジョブも、回数に数えない
+ */
+const MAINTENANCE_END_GRACE_MS = 60_000;
 
 export type SweepResult = { resumed: number; failed: number; filesDeleted: number; cancelled: number; recipientsDeleted: number };
 
@@ -23,15 +30,24 @@ export type SweepResult = { resumed: number; failed: number; filesDeleted: numbe
  *    （ダウンロードはどれも拒否しているので、ここは後片付け）
  * 3. 一斉送信: 一時停止中の送ったかもしれない行を 23 時間で要確認に、30 日を超えた一時停止を取り消し、
  *    終わってから 30 日を超えた送信先の明細（本文・LINE の ID）を消す
+ *
+ * メンテナンス（ADR-0004 の 5 節）: 呼ばれるのは切と確かめられたときだけ（経路が判定する）。
+ * windows は実際に入れた期間。直近の終了より前に最後に更新されたジョブは、メンテナンスで後回しにされたものとして、
+ * STALL_MS を待たず、試行の回数を増やさずに積み直す。順番待ちの 24 時間は、メンテナンスの期間を除いて数える。
  */
-export async function runSweep(now = new Date()): Promise<SweepResult> {
+export async function runSweep(now = new Date(), windows: MaintenanceWindow[] = []): Promise<SweepResult> {
   const result: SweepResult = { resumed: 0, failed: 0, filesDeleted: 0, cancelled: 0, recipientsDeleted: 0 };
-  const stalledBefore = new Date(now.getTime() - STALL_MS);
+  // 終了時刻は切り替えた端末の時計。今より先なら（時計が進んでいる）使わず、今までの数え方にする。
+  // 使うと、その間は止まったジョブがすべて「後回しにされたもの」になり、回数の上限が効かなくなるため
+  const windowEnd = lastWindowEnd(windows);
+  const lastEnd = windowEnd && windowEnd.getTime() <= now.getTime() ? windowEnd : null;
+  // 終わった直後は、STALL_MS より新しくても、終了より前に更新されたものを拾う
+  const cutoff = new Date(Math.max(now.getTime() - STALL_MS, lastEnd?.getTime() ?? 0));
 
   const stalled = await prisma.backgroundJob.findMany({
     where: {
       status: { in: ["queued", "running"] },
-      updated_at: { lt: stalledBefore },
+      updated_at: { lt: cutoff },
       OR: [{ lease_until: null }, { lease_until: { lt: now } }],
     },
     orderBy: { updated_at: "asc" },
@@ -41,10 +57,16 @@ export async function runSweep(now = new Date()): Promise<SweepResult> {
     // 順番待ち（一度も始まっていない）は、キューが混んでいるだけのこともあるので回数に数えず積み直す。
     // ただし作成から QUEUED_MAX_WAIT_MS を超えたら止める。始まった後に占有が切れたものは回数に数える
     const queued = job.status === "queued";
-    const attempts = queued ? job.attempts : job.attempts + 1;
-    // 順番待ちの起点は、再開した一斉送信なら再開した時刻（started_at）、まだ始まっていなければ作成した時刻
+    // メンテナンスで後回しにされた（直近の終了より前に最後に更新された）ものは、回数に数えない。
+    // 切った直後は、まだ入の値を持つインスタンスが後回しにすることがあるので、少しの猶予を足す
+    const deferred = lastEnd !== null && job.updated_at.getTime() < lastEnd.getTime() + MAINTENANCE_END_GRACE_MS;
+    const attempts = queued || deferred ? job.attempts : job.attempts + 1;
+    // 順番待ちの起点は、再開した一斉送信なら再開した時刻（started_at）、まだ始まっていなければ作成した時刻。
+    // 待った時間からメンテナンスの期間を除く
     const waitingSince = (job.started_at ?? job.created_at).getTime();
-    const giveUp = queued ? waitingSince < now.getTime() - QUEUED_MAX_WAIT_MS : attempts >= MAX_ATTEMPTS;
+    const giveUp = queued
+      ? waitedExcludingMaintenance(windows, waitingSince, now.getTime()) > QUEUED_MAX_WAIT_MS
+      : attempts >= MAX_ATTEMPTS;
     if (giveUp) {
       // 占有も消す（占有が切れたまま動き続けている古い呼び出しが、結果を「完了」で上書きしないように）
       const updated = await prisma.backgroundJob.updateMany({
@@ -73,14 +95,15 @@ export async function runSweep(now = new Date()): Promise<SweepResult> {
     });
     if (updated.count === 0) continue;
     try {
-      // 順番待ちの積み直しは回数が変わらないので、タスクの名前が前と重ならないように時刻を足す
-      await enqueueJobStep({ jobId: job.id, seq: job.next_seq, attempt: attempts, ...(queued ? { nonce: now.getTime() } : {}) }, job.type);
+      // 回数が変わらない積み直し（順番待ち・メンテナンスの後）は、タスクの名前が前と重ならないように時刻を足す
+      const sameAttempt = attempts === job.attempts;
+      await enqueueJobStep({ jobId: job.id, seq: job.next_seq, attempt: attempts, ...(sameAttempt ? { nonce: now.getTime() } : {}) }, job.type);
       result.resumed++;
       await logSecurityEvent({
         event: "job.stalled",
-        result: "failure",
-        reason: job.status === "queued" ? "not_started" : "lease_expired",
-        message: "止まっていたジョブを積み直しました",
+        result: deferred ? "success" : "failure",
+        reason: deferred ? "maintenance" : job.status === "queued" ? "not_started" : "lease_expired",
+        message: deferred ? "メンテナンスで止めていたジョブを積み直しました" : "止まっていたジョブを積み直しました",
         staffId: job.created_by,
         jobType: job.type,
         jobId: job.id,

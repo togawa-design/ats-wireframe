@@ -5,6 +5,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { startSurveyRemind, type SurveyStartResult } from "../actions";
+import { GuardMessage } from "@/components/guarded-form";
+import { guardMessage, runGuarded } from "@/lib/maintenance/guard";
 
 const initialState: SurveyStartResult | null = null;
 
@@ -13,8 +15,17 @@ export function RemindButton({ surveyId }: { surveyId: string }) {
   const router = useRouter();
   const [idempotencyKey, setIdempotencyKey] = useState(() => crypto.randomUUID());
 
-  const [result, formAction, isPending] = useActionState(async (_: typeof initialState, formData: FormData) => {
-    const res = await startSurveyRemind(surveyId, formData);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const [result, formAction, isPending] = useActionState(async (prev: typeof initialState, formData: FormData) => {
+    setNotice(null);
+    // 送るのは LINE。結果が分からないときは、すぐの送り直しを勧めない。同じ操作の ID は変えない（再開後に押し直しても二重にならない）
+    const guarded = await runGuarded(() => startSurveyRemind(surveyId, formData));
+    if (!guarded.ok) {
+      setNotice(guardMessage(guarded.reason, "line"));
+      return prev;
+    }
+    const res = guarded.value;
     if (res.ok) router.push(`/jobs/${res.jobId}`);
     else setIdempotencyKey(crypto.randomUUID());
     return res;
@@ -52,6 +63,7 @@ export function RemindButton({ surveyId }: { surveyId: string }) {
           )}
         </span>
       )}
+      {notice && <GuardMessage message={notice} className="basis-full text-sm text-foreground" />}
     </form>
   );
 }

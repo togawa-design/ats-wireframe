@@ -133,7 +133,7 @@ test("しきいを超えると進み具合の画面に移り、できたら CSV 
 
   const { name, body } = await downloadFromScreen(page);
   expect(name).toMatch(/^applicants_\d+\.csv$/);
-  await expect(page.getByRole("status")).toContainText("件のファイルができました");
+  await expect(page.getByRole("main").getByRole("status").filter({ hasText: "件のファイルができました" })).toBeVisible();
 
   const sync = await postForm(context, `${syncUrl}/api/export/applicants`);
   expect(sync.status()).toBe(200);
@@ -333,6 +333,30 @@ test("掃除役は、止まったジョブだけを積み直し、上限と待�
       failed: 2,
       files: 1,
     });
+  } finally {
+    runDb("cleanup", {}, id);
+  }
+});
+
+test("メンテナンスの後の掃除役は、回数を増やさず積み直し、停止の時間は 24 時間に数えない（実際の DB。250 件を超える場合も）", () => {
+  const id = `${run}m`;
+  try {
+    const { maxSweepMs, sweeps, ...out } = runDb<{ maxSweepMs: number; sweeps: number; failed: number; state: object; bulk: object }>("maintenance", {}, id);
+    expect(out).toEqual({
+      state: {
+        running: { status: "running", attempts: 4, enqueued: ["3-4-nonce"] },
+        queuedRecent: { status: "queued", attempts: 0, enqueued: ["0-0-nonce"] },
+        queued40h: { status: "queued", attempts: 0, enqueued: ["0-0-nonce"] },
+        queued60h: { status: "failed", attempts: 0, enqueued: [] },
+        afterEnd: { status: "running", attempts: 1, enqueued: [] },
+        leased: { status: "running", attempts: 1, enqueued: [] },
+        paused: { status: "paused", attempts: 2, enqueued: [] },
+      },
+      failed: 1,
+      bulk: { n: 250, attempts: [4], status: ["running"], enqueuedPerJob: [1] },
+    });
+    console.log(`[maintenance sweep] ${sweeps} 回、最大 ${maxSweepMs}ms`);
+    expect(sweeps).toBeGreaterThanOrEqual(3);
   } finally {
     runDb("cleanup", {}, id);
   }

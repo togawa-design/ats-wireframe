@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { GuardedForm } from "@/components/guarded-form";
 import { prisma } from "@/lib/prisma";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -38,7 +39,7 @@ export default async function MediaPage() {
           <CardTitle className="text-sm">新規媒体追加</CardTitle>
         </CardHeader>
         <CardContent>
-          <form action={createMedia} className="flex flex-wrap items-end gap-3">
+          <GuardedForm action={createMedia} className="flex flex-wrap items-end gap-3">
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="name">媒体名</Label>
               <Input id="name" name="name" placeholder="例: マイナビ" required className="w-48" />
@@ -60,7 +61,7 @@ export default async function MediaPage() {
               <Input id="cost" name="cost" type="number" placeholder="任意" className="w-32" />
             </div>
             <Button type="submit">追加</Button>
-          </form>
+          </GuardedForm>
         </CardContent>
       </Card>
       )}

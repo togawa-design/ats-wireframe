@@ -6,6 +6,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { createSurvey, type SurveyQuestionType } from "./actions";
+import { GuardMessage } from "@/components/guarded-form";
+import { guardMessage, runGuarded } from "@/lib/maintenance/guard";
 
 type DraftQuestion = { type: SurveyQuestionType; label: string; options: string };
 
@@ -24,14 +26,21 @@ export function CreateSurveyForm() {
   const router = useRouter();
   const [questions, setQuestions] = useState<DraftQuestion[]>([emptyQuestion()]);
   const [isPending, startTransition] = useTransition();
+  const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const formData = new FormData(e.currentTarget);
     setError(null);
+    setNotice(null);
     startTransition(async () => {
-      const result = await createSurvey(formData);
+      const guarded = await runGuarded(() => createSurvey(formData));
+      if (!guarded.ok) {
+        setNotice(guardMessage(guarded.reason));
+        return;
+      }
+      const result = guarded.value;
       if (!result.ok) {
         setError(result.error);
         return;
@@ -132,6 +141,7 @@ export function CreateSurveyForm() {
           下書きとして作成
         </Button>
         {error && <span className="text-xs text-destructive">{error}</span>}
+        {notice && <GuardMessage message={notice} className="text-xs text-foreground" />}
       </div>
     </form>
   );

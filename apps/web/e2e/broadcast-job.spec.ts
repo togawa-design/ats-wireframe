@@ -472,3 +472,23 @@ scenario("アンケートの削除・下書きに戻す操作は、ジョブの�
   expect(out.remove).toMatchObject({ waited: true, status: "published" });
   expect(out.unpublish).toMatchObject({ waited: true, status: "published", result: { ok: false } });
 });
+
+scenario("メンテナンスをまたいでも同じ相手に 2 回届かず、24 時間を超える停止でも失敗にならない。一時停止はそのまま", "maintenance", (out: {
+  split: Step & { sentBefore: number; tasks: object[]; late: string; delivered: number; maxDelivered: number };
+  short: Step & { tasks: number; swept: Snapshot; requests: number[]; maxDelivered: number };
+  long: Step & { tasks: number; swept: Snapshot; requests: number[]; maxDelivered: number };
+  paused: { kept: object; delivered: number; maxDelivered: number; job: Snapshot };
+}) => {
+  expect(out.split).toMatchObject({ sentBefore: 500, result: "done", late: "skipped", delivered: 1100, maxDelivered: 1 });
+  expect(out.split.tasks).toEqual([{ sameSeq: true, attempt: 0, nonce: true }]);
+  expect(out.split.job).toMatchObject(allSent(1100));
+  // 短い停止は同じキーで送り直し、受け付け済み（409）を成功にする
+  expect(out.short).toMatchObject({ tasks: 1, requests: [409], maxDelivered: 1, swept: { status: "running", attempts: 1 } });
+  expect(out.short.job).toMatchObject(allSent(3));
+  // キーの有効を超える停止は、送り直さず要確認にする
+  expect(out.long).toMatchObject({ tasks: 1, requests: [], maxDelivered: 1, swept: { status: "running", attempts: 1 } });
+  expect(out.long.job).toMatchObject({ status: "completed", unknown: 3, failed: 0, rows: { "unknown:expired": 3 } });
+  expect(out.paused.kept).toEqual({ status: "paused", unchanged: true, tasks: 0, requests: 0 });
+  expect(out.paused).toMatchObject({ delivered: 3, maxDelivered: 1 });
+  expect(out.paused.job).toMatchObject(allSent(3));
+});

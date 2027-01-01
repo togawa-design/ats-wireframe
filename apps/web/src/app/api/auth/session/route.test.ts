@@ -1,4 +1,4 @@
-import { describe, expect, it, vi, beforeEach } from "vitest";
+import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import { mockDeep, type DeepMockProxy } from "vitest-mock-extended";
 import type { PrismaClient } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
@@ -6,6 +6,7 @@ import { adminAuth, createSessionCookie, verifySessionCookie } from "@/lib/fireb
 import { recordAuditLog } from "@/lib/audit-log";
 import { logAuthFailed } from "@/lib/security-log";
 import { POST, DELETE } from "./route";
+import { __resetMaintenanceStateForTest } from "@/lib/maintenance/state";
 
 vi.mock("@/lib/prisma", () => ({
   prisma: mockDeep<PrismaClient>(),
@@ -196,5 +197,73 @@ describe("POST /api/auth/session の IP", () => {
     expect(prismaMock.staffSession.create).toHaveBeenCalledWith({
       data: { staff_id: "staff-1", ip_address: expected, user_agent: "test-agent" },
     });
+  });
+});
+
+describe("DELETE /api/auth/session とメンテナンス（ADR-0004）", () => {
+  const json = (enabled: boolean) => JSON.stringify({ version: 1, enabled, bypass: [], windows: [] });
+
+  beforeEach(() => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.stubEnv("MAINTENANCE_STATE_BUCKET", "b");
+    cookieStoreMock.get.mockReturnValue({ value: "cookie-value" });
+    vi.mocked(verifySessionCookie).mockResolvedValue({ email: "a@b.com" } as never);
+    prismaMock.staff.findUnique.mockResolvedValue({ id: "staff-1" } as never);
+    prismaMock.staffSession.findFirst.mockResolvedValue({ id: "session-1" } as never);
+  });
+  afterEach(() => {
+    __resetMaintenanceStateForTest();
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+
+  async function expectOnlyCookieCleared() {
+    const res = await DELETE();
+    expect(res.status).toBe(200);
+    expect(cookieStoreMock.delete).toHaveBeenCalledWith("ats_session");
+    expect(verifySessionCookie).not.toHaveBeenCalled();
+    expect(prismaMock.staff.findUnique).not.toHaveBeenCalled();
+    expect(prismaMock.staffSession.findFirst).not.toHaveBeenCalled();
+    expect(prismaMock.staffSession.update).not.toHaveBeenCalled();
+    expect(recordAuditLog).not.toHaveBeenCalled();
+  }
+
+  it("入のときは DB と Auth に触れず Cookie を消す", async () => {
+    __resetMaintenanceStateForTest(async () => json(true));
+    await expectOnlyCookieCleared();
+  });
+
+  it("一度も読めない（不明）ときも触れない", async () => {
+    __resetMaintenanceStateForTest(async () => {
+      throw new Error("x");
+    });
+    await expectOnlyCookieCleared();
+  });
+
+  it("直前は切でも、読めなくなったら触れない", async () => {
+    vi.useFakeTimers();
+    let fail = false;
+    __resetMaintenanceStateForTest(async () => {
+      if (fail) throw new Error("x");
+      return json(false);
+    });
+    await DELETE();
+    expect(recordAuditLog).toHaveBeenCalledTimes(1);
+    vi.mocked(recordAuditLog).mockClear();
+    vi.mocked(verifySessionCookie).mockClear();
+    prismaMock.staff.findUnique.mockClear();
+    prismaMock.staffSession.findFirst.mockClear();
+    prismaMock.staffSession.update.mockClear();
+    fail = true;
+    vi.advanceTimersByTime(16_000);
+    await expectOnlyCookieCleared();
+  });
+
+  it("切と読めたときは今までどおり記録する", async () => {
+    __resetMaintenanceStateForTest(async () => json(false));
+    await DELETE();
+    expect(prismaMock.staffSession.update).toHaveBeenCalled();
+    expect(recordAuditLog).toHaveBeenCalledWith({ staffId: "staff-1", action: "logout" });
   });
 });

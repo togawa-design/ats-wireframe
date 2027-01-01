@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma";
+import { GuardedForm } from "@/components/guarded-form";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -45,7 +46,7 @@ export default async function SchoolsPage() {
           <CardTitle className="text-sm">新規学校追加</CardTitle>
         </CardHeader>
         <CardContent>
-          <form action={createSchool} className="flex flex-wrap items-end gap-3">
+          <GuardedForm action={createSchool} className="flex flex-wrap items-end gap-3">
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="name">学校名</Label>
               <Input id="name" name="name" placeholder="例: 〇〇大学" required className="w-56" />
@@ -75,7 +76,7 @@ export default async function SchoolsPage() {
               />
             </div>
             <Button type="submit">追加</Button>
-          </form>
+          </GuardedForm>
         </CardContent>
       </Card>
       )}

@@ -135,8 +135,8 @@
 <div class="page">
   <h1>新卒採用管理システム（ATS）アーキテクチャ概要</h1>
   <div class="meta">
-    <span>v0.1</span>
-    <span>2026-06-06</span>
+    <span>v0.2</span>
+    <span>2027-01-01（メンテナンスモードを追加）</span>
     <span>ステータス：確定</span>
     <span style="background:#4285f4;color:#fff;border-radius:10px;padding:2px 10px;font-weight:700;">Google Cloud / Firebase</span>
   </div>
@@ -480,15 +480,16 @@
       <table>
         <thead><tr><th style="width:300px;">変数名</th><th>値の内容</th><th>管理場所</th></tr></thead>
         <tbody>
-          <tr><td><code>DATABASE_URL</code></td><td>Cloud SQL 接続文字列（Cloud Run の Cloud SQL 接続のソケット）</td><td>Secret Manager（Cloud Run のサービスの設定から参照）</td></tr>
           <tr><td><code>FIREBASE_PROJECT_ID</code></td><td>GCP プロジェクト ID</td><td><code>.env.local</code> / Cloud Run の環境変数</td></tr>
-          <tr><td><code>LINE_CHANNEL_SECRET</code></td><td>LINE Messaging API チャンネルシークレット（Webhook 署名検証に使用）</td><td>Secret Manager（Cloud Run のサービスの設定から参照）</td></tr>
-          <tr><td><code>LINE_CHANNEL_ACCESS_TOKEN</code></td><td>LINE Messaging API アクセストークン</td><td>Secret Manager（Cloud Run のサービスの設定から参照）</td></tr>
-          <tr><td><code>GOOGLE_CALENDAR_WEBHOOK_TOKEN</code></td><td>Push Notifications チャンネル検証トークン</td><td>Secret Manager（Cloud Run のサービスの設定から参照）</td></tr>
           <tr><td><code>NEXT_PUBLIC_FIREBASE_*</code></td><td>Firebase SDK 設定（apiKey, authDomain 等）</td><td><code>.env.local</code>（公開可）</td></tr>
+          <tr><td><code>PUBLIC_APP_ORIGIN</code></td><td>本番の公開 URL のオリジン（確認用の通しの <code>Origin</code> の照合などに使う）</td><td>Cloud Run の環境変数</td></tr>
+          <tr><td><code>MAINTENANCE_STATE_BUCKET</code></td><td>メンテナンスの状態の JSON を置く非公開のバケット名（ADR-0004）</td><td>Cloud Run の環境変数（値はリポジトリに書かない）</td></tr>
+          <tr><td><code>LINE_INBOX_BUCKET</code></td><td>メンテナンス中の LINE の受信をためる非公開のバケット名（ADR-0004）</td><td>Cloud Run の環境変数（値はリポジトリに書かない）</td></tr>
         </tbody>
       </table>
-      <div class="warn-box"><code>LINE_CHANNEL_SECRET</code> と <code>LINE_CHANNEL_ACCESS_TOKEN</code> は絶対にクライアントサイドに露出させないこと。<code>NEXT_PUBLIC_</code> プレフィックスを付けてはいけない。</div>
+      <div class="info-box">本番（Cloud Run の上）では、<code>MAINTENANCE_STATE_BUCKET</code> と <code>LINE_INBOX_BUCKET</code> のどちらかが欠けているか、状態・受信・書類の 3 つのバケットのどれかが同じ名前だと、起動を止める。デプロイより前に両方をそろえる。</div>
+      <div class="info-box">秘密の値（DB の接続情報、LINE のチャネルシークレット・アクセストークンなど）は Secret Manager に置き、Cloud Run のサービスの設定から参照する。シークレットの名前と環境変数との対応は、公開のリポジトリに書かない（インフラの台帳で管理）。アプリが読む環境変数名の一覧は <code>apps/web/.env.example</code> を参照。</div>
+      <div class="warn-box">秘密の値を入れる環境変数に <code>NEXT_PUBLIC_</code> を付けてはいけない（クライアントに露出する）。</div>
     </div>
 
     <div class="section">
@@ -536,6 +537,24 @@
           <tr><td><code>hotfix/*</code></td><td>緊急バグ修正</td><td><code>main</code> に直接マージ後、本番デプロイ</td></tr>
         </tbody>
       </table>
+    </div>
+
+    <div class="section">
+      <div class="spec-header"><div class="spec-icon spec-icon-red">🚧</div><div class="spec-title">メンテナンスモード（リリース・DB の作業で止めるとき）</div></div>
+      <p style="font-size:13px;margin:0 0 10px;">設計は <a href="https://github.com/togawa-design/ats-wireframe/blob/main/docs/adr/0004-maintenance-mode.md">ADR-0004</a>、操作は <a href="https://github.com/togawa-design/ats-wireframe/blob/main/docs/runbooks/maintenance.md">手順書</a>。DB が止まっていても「メンテナンス中」を出せるよう、切り替えは DB の外に置く。</p>
+      <table>
+        <thead><tr><th style="width:180px;">部品</th><th>内容</th></tr></thead>
+        <tbody>
+          <tr><td>状態の置き場所</td><td>専用の非公開のバケットの JSON 1 つ。手元のコマンド（<code>apps/web/scripts/maintenance.ts</code>）で切り替え、アプリは 15 秒だけメモリに持つ。誰がいつ切り替えたかは Cloud Storage の監査ログに残る</td></tr>
+          <tr><td>判定</td><td><code>proxy.ts</code> を全パスに効かせて 1 か所で判定し、DB・ログインより先に 503 の画面（スタッフ向け・応募者向け）を返す。決まった経路だけ通す</td></tr>
+          <tr><td>状態の入口</td><td><code>GET /api/maintenance</code>（DB を使わず常に 200）。開いたままの画面の帯と、作業の確認に使う</td></tr>
+          <tr><td>確認用の通し</td><td>人ごとに発行する乱数（期限 4 時間、1 人ずつ取り消せる）。通った人だけスタッフの画面を開ける。通った人の操作は本番の DB に書かれる</td></tr>
+          <tr><td>裏のジョブ</td><td>ワーカーと掃除役は、メンテナンス中は DB と LINE に触れずに後回しにする。切った後に掃除役が、試行の回数を増やさずに積み直す。掃除役の Scheduler はメンテナンス中も止めない（戻し忘れを通知するため）</td></tr>
+          <tr><td>LINE の受信</td><td>メンテナンス中は、署名を確かめた後に専用の非公開のバケットにためる（7 日で自動削除）。切った後に掃除役が取り込み、イベントの ID で重複を除く。Webhook の再送を有効にして保険にする</td></tr>
+          <tr><td>状態を読めないとき</td><td>画面は直前の値（一度も読めていないインスタンスは通常どおり開く）。裏のジョブは後回し、LINE の受信は 503 で再送を待つ。DB の作業中にこの状態になったら作業を止める</td></tr>
+        </tbody>
+      </table>
+      <div class="info-box">費用: 固定の費用が増える部品はない。見込みは Cloud Run の無料枠に収まれば月 $1 未満、超えれば約 $4（推定。ADR-0004 の「費用」）。</div>
     </div>
 
   </div><!-- /tab-deploy -->

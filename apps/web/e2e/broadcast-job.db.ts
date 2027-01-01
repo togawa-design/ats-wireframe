@@ -23,7 +23,7 @@ const stub = (request: string, exports: object) => {
 };
 let currentStaff: unknown = null;
 /** 積まれたタスク。キューは動かさず、控えるだけ（テストが自分で次の一歩を呼ぶ） */
-const enqueued: { jobId: string; seq: number }[] = [];
+const enqueued: { jobId: string; seq: number; attempt?: number; nonce?: number }[] = [];
 class Redirect extends Error {
   constructor(public url: string) {
     super("redirect");
@@ -569,6 +569,81 @@ async function main() {
       await prisma.backgroundJob.update({ where: { id: old.id }, data: { paused_at: new Date(Date.now() - 31 * 86_400_000) } });
       await runSweep();
       return { stale: await snapshot(stale.id), old: await snapshot(old.id) };
+    },
+
+    /** メンテナンスをまたいだ一斉送信（ADR-0004 の 5 節）。後回しにされた一歩は呼ばず、切った後に掃除役が積み直す */
+    async maintenance() {
+      const ago = (ms: number) => new Date(Date.now() - ms);
+      const M = 60_000;
+      const H = 60 * M;
+      const windowSince = (ms: number) => [{ startedAt: ago(ms).toISOString(), endedAt: ago(30_000).toISOString() }];
+      const tasksOf = (id: string) => enqueued.filter((t) => t.jobId === id);
+      /** ジョブの最後の更新を、停止の中の時刻にする */
+      const touched = (id: string, ms: number) => prisma.backgroundJob.update({ where: { id }, data: { updated_at: ago(ms) } });
+
+      // 1. まとまりの区切りで止まる → 30 時間の停止 → 再開
+      const split = async () => {
+        const j = await makeJob(1100);
+        const realNow = Date.now;
+        let offset = 0;
+        Date.now = () => realNow() + offset;
+        try {
+          line.handler = () => void (offset += 60_000);
+          await step(j.id);
+        } finally {
+          Date.now = realNow;
+          line.handler = null;
+        }
+        const sentBefore = line.delivered.size;
+        const deferredSeq = enqueued.at(-1)!.seq;
+        await touched(j.id, 30 * H);
+        enqueued.length = 0;
+        await runSweep(new Date(), windowSince(31 * H));
+        const tasks = tasksOf(j.id).map((t) => ({ sameSeq: t.seq === deferredSeq, attempt: t.attempt, nonce: t.nonce !== undefined }));
+        const result = await runJobStep(j.id, deferredSeq);
+        // 後回しにしたタスクが遅れて届いても、何もしない
+        const late = await runJobStep(j.id, deferredSeq);
+        return { sentBefore, tasks, result, late, delivered: line.delivered.size, maxDelivered: maxDelivered(), job: await snapshot(j.id) };
+      };
+
+      // 2. LINE は受け付けたが応答を受け取れないまま停止に入る
+      const lost = async (stoppedMs: number) => {
+        const j = await makeJob(3);
+        line.handler = () => ({ status: 500, deliver: true });
+        await step(j.id);
+        line.handler = null;
+        await prisma.jobRecipient.updateMany({ where: { job_id: j.id }, data: { first_attempted_at: ago(stoppedMs) } });
+        await touched(j.id, stoppedMs);
+        enqueued.length = 0;
+        line.requests = [];
+        await runSweep(new Date(), windowSince(stoppedMs + M));
+        const swept = await snapshot(j.id);
+        const tasks = tasksOf(j.id).length;
+        const result = await step(j.id);
+        return { tasks, swept, result, requests: line.requests.map((r) => r.status), maxDelivered: maxDelivered(), job: await snapshot(j.id) };
+      };
+
+      // 3. 一時停止のジョブは、停止をまたいでも変わらない。再開の操作の後に 1 回だけ届く
+      const paused = async () => {
+        const j = await makeJob(3);
+        await act(actions.pauseBroadcast, j.staff, { job_id: j.id });
+        await touched(j.id, 30 * H);
+        const before = await getJob(j.id);
+        enqueued.length = 0;
+        await runSweep(new Date(), windowSince(31 * H));
+        const after = await getJob(j.id);
+        const kept = {
+          status: after.status,
+          unchanged: after.updated_at.getTime() === before.updated_at.getTime() && after.attempts === before.attempts && after.next_seq === before.next_seq,
+          tasks: tasksOf(j.id).length,
+          requests: line.requests.length,
+        };
+        await act(actions.resumeBroadcast, j.staff, { job_id: j.id });
+        await step(j.id);
+        return { kept, delivered: line.delivered.size, maxDelivered: maxDelivered(), job: await snapshot(j.id) };
+      };
+
+      return { split: await split(), short: await lost(10 * M), long: await lost(25 * H), paused: await paused() };
     },
 
     /** 失敗した相手のやり直しと、要確認の相手の扱い */

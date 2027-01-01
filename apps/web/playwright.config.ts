@@ -2,6 +2,7 @@ import { defineConfig, devices } from "@playwright/test";
 import path from "node:path";
 import { E2E_DATABASE_URL } from "./e2e/database-url";
 import { AUTH_STATE_PATH } from "./e2e/global-setup";
+import { E2E_MAINTENANCE_BUCKET } from "./e2e/maintenance-state";
 
 const PORT = 3100;
 const baseURL = `http://localhost:${PORT}`;
@@ -21,7 +22,7 @@ export default defineConfig({
   projects: [
     {
       name: "authenticated",
-      testIgnore: ["**/invalid-session.spec.ts", "**/export-jobs.spec.ts"],
+      testIgnore: ["**/invalid-session.spec.ts", "**/export-jobs.spec.ts", "**/maintenance*.spec.ts"],
       use: {
         ...devices["Desktop Chrome"],
         storageState: AUTH_STATE_PATH,
@@ -39,6 +40,16 @@ export default defineConfig({
         storageState: AUTH_STATE_PATH,
       },
     },
+    {
+      // メンテナンスを入にするとほかのテストが全部 503 になるので、一番最後に単独で流す
+      name: "maintenance",
+      testMatch: ["**/maintenance.spec.ts", "**/maintenance-bypass.spec.ts", "**/maintenance-forms.spec.ts"],
+      dependencies: ["after-all"],
+      use: {
+        ...devices["Desktop Chrome"],
+        storageState: AUTH_STATE_PATH,
+      },
+    },
   ],
   webServer: {
     command: `npm run build && npm run start -- -p ${PORT}`,
@@ -47,6 +58,8 @@ export default defineConfig({
     timeout: 120_000,
     env: {
       DATABASE_URL: E2E_DATABASE_URL,
+      // 確認用の通しの入口は、Origin がこの値と一致する POST だけを受け付ける（ADR-0004）
+      PUBLIC_APP_ORIGIN: baseURL,
       FIREBASE_AUTH_EMULATOR_HOST: process.env.FIREBASE_AUTH_EMULATOR_HOST ?? "localhost:9099",
       FIREBASE_STORAGE_EMULATOR_HOST:
         process.env.FIREBASE_STORAGE_EMULATOR_HOST ?? "localhost:9199",
@@ -57,6 +70,9 @@ export default defineConfig({
       // 保証するため明示的に空にする)。
       LINE_CHANNEL_ACCESS_TOKEN: "",
       LINE_CHANNEL_SECRET: "",
+      // メンテナンスの状態はエミュレーターに置き、切り替えがすぐ届くように保持を短くする（ADR-0004）
+      MAINTENANCE_STATE_BUCKET: E2E_MAINTENANCE_BUCKET,
+      MAINTENANCE_STATE_CACHE_MS: "1000",
     },
   },
 });

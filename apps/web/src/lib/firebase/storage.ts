@@ -2,11 +2,11 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import { getStorage } from "firebase-admin/storage";
 import { adminApp } from "./admin";
+import { documentsBucketName } from "./bucket-name";
 
 function getBucket() {
-  const bucketName =
-    process.env.FIREBASE_STORAGE_BUCKET ??
-    `${process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID}.firebasestorage.app`;
+  // 決められないときの扱いは今までどおり（既定の名前の形のまま。起動の確認とは別）
+  const bucketName = documentsBucketName() ?? `${process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID}.firebasestorage.app`;
   return getStorage(adminApp).bucket(bucketName);
 }
 
@@ -83,21 +83,35 @@ export function applicantFilePrefixes(applicantId: string): string[] {
   return [`applicants/${applicantId}/`, `line-messages/${applicantId}/`];
 }
 
-/** 応募者から届いた LINE の画像を非公開で保存し、オブジェクトのパスを返す(FR032)。 */
-export async function uploadInboundLineImage(
+/** 受信した画像の拡張子。種類から決める（受け取った名前は使わない） */
+export function inboundImageExt(contentType: string): "png" | "jpg" {
+  return contentType.includes("png") ? "png" : "jpg";
+}
+
+/**
+ * 応募者から届いた LINE の画像を非公開で保存し、オブジェクトのパスを返す(FR032)。
+ * 場所はイベント ID から決める（ADR-0004 の 4 節。再送・取り込みのやり直しでも同じ場所に上書きし、増えない）。
+ * eventId は呼び出し側で ULID の形を確かめた値だけを渡す
+ */
+export async function saveInboundLineImage(
   applicantId: string,
+  eventId: string,
   buffer: Buffer,
   contentType: string
 ): Promise<string> {
-  const ext = contentType.includes("png") ? "png" : "jpg";
-  const path = `line-messages/${applicantId}/in-${Date.now()}-${randomUUID()}.${ext}`;
+  const path = `line-messages/${applicantId}/in-${eventId}.${inboundImageExt(contentType)}`;
   return uploadPrivate(path, buffer, contentType);
+}
+
+/** 保存したファイルを消す。無くてもよい（記録に失敗したときの後片付け） */
+export async function deleteStoredFile(path: string): Promise<void> {
+  await getBucket().file(path).delete({ ignoreNotFound: true });
 }
 
 /** 応募者へ送る LINE の画像の保存先。ファイル名は乱数（推測できない）。 */
 export const OUTBOUND_LINE_IMAGE_PREFIX = "line-outbound/";
-/** /api/line-images/<name> で受け付けるファイル名（uuid と拡張子だけ） */
-export const OUTBOUND_LINE_IMAGE_NAME = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(jpg|png)$/;
+/** /api/line-images/<name> で受け付けるファイル名（定義は proxy からも使う別のファイル） */
+export { OUTBOUND_LINE_IMAGE_NAME } from "@/lib/line-image-name";
 
 /**
  * 応募者へ送る LINE の画像を非公開で保存し、ファイル名を返す(FR032)。

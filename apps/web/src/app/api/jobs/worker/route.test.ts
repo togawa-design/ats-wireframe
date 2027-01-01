@@ -2,11 +2,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { logAuthFailed } from "@/lib/security-log";
 import { verifyJobsCaller } from "@/lib/jobs/oidc";
 import { runJobStep } from "@/lib/jobs/runner";
+import { getMaintenanceSnapshot } from "@/lib/maintenance/state";
 import { POST } from "./route";
 
 vi.mock("@/lib/security-log", () => ({ logAuthFailed: vi.fn() }));
 vi.mock("@/lib/jobs/oidc", () => ({ verifyJobsCaller: vi.fn() }));
 vi.mock("@/lib/jobs/runner", () => ({ runJobStep: vi.fn() }));
+vi.mock("@/lib/maintenance/state", () => ({ getMaintenanceSnapshot: vi.fn() }));
 
 const JOB_ID = "11111111-1111-4111-8111-111111111111";
 const post = (body: unknown) =>
@@ -16,6 +18,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(verifyJobsCaller).mockResolvedValue({ ok: true });
   vi.mocked(runJobStep).mockResolvedValue("done");
+  vi.mocked(getMaintenanceSnapshot).mockResolvedValue({ status: "disabled" });
 });
 
 describe("POST /api/jobs/worker", () => {
@@ -58,5 +61,35 @@ describe("POST /api/jobs/worker", () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ result: "skipped" });
     expect(runJobStep).not.toHaveBeenCalled();
+  });
+
+  describe("メンテナンス（ADR-0004 の 5 節）", () => {
+    const base = { version: 1 as const, bypass: [], windows: [] };
+
+    it.each([
+      ["入", { status: "ok", state: { ...base, enabled: true } }],
+      ["読めない（直前は切）", { status: "failed", lastKnown: { ...base, enabled: false } }],
+      ["一度も読めていない", { status: "failed", lastKnown: null }],
+    ] as const)("%s なら DB に触れず 200 の deferred（Cloud Tasks の再試行を使わない）", async (_, snapshot) => {
+      vi.mocked(getMaintenanceSnapshot).mockResolvedValue(snapshot as never);
+
+      const res = await post({ jobId: JOB_ID, seq: 0 });
+
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ result: "deferred" });
+      expect(runJobStep).not.toHaveBeenCalled();
+    });
+
+    it("切と読めたら今までどおり動かす", async () => {
+      vi.mocked(getMaintenanceSnapshot).mockResolvedValue({ status: "ok", state: { ...base, enabled: false } });
+      await post({ jobId: JOB_ID, seq: 0 });
+      expect(runJobStep).toHaveBeenCalledWith(JOB_ID, 0);
+    });
+
+    it("認証の前に状態を読まない", async () => {
+      vi.mocked(verifyJobsCaller).mockResolvedValue({ ok: false, reason: "token_invalid" });
+      await post({ jobId: JOB_ID, seq: 0 });
+      expect(getMaintenanceSnapshot).not.toHaveBeenCalled();
+    });
   });
 });

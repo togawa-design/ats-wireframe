@@ -2,6 +2,8 @@
 
 import { Suspense, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
+import { ApplicantMaintenanceBanner, ApplicantMaintenanceScreen } from "@/components/applicant-maintenance";
+import { isApplicantMaintenanceError, throwIfFailed } from "@/lib/maintenance/applicant";
 
 type Question = {
   id: string;
@@ -18,7 +20,7 @@ type SurveyData = {
   answers: Record<string, string | string[]> | null;
 };
 
-type LoadState = "loading" | "ready" | "error" | "submitted";
+type LoadState = "loading" | "ready" | "error" | "submitted" | "maintenance";
 
 export default function SurveyPage() {
   return (
@@ -34,6 +36,8 @@ function SurveyContent() {
   const idTokenRef = useRef<string | null>(null);
   const [state, setState] = useState<LoadState>(surveyId ? "loading" : "error");
   const [errorMessage, setErrorMessage] = useState(surveyId ? "" : "リンクが正しくありません。");
+  /** 送ったときにメンテナンス中だった（上部の帯と、通常の文字の案内） */
+  const [notice, setNotice] = useState("");
   const [survey, setSurvey] = useState<SurveyData | null>(null);
   const [values, setValues] = useState<Record<string, string | string[]>>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -61,10 +65,7 @@ function SurveyContent() {
         const res = await fetch(`/api/survey/${surveyId}`, {
           headers: { Authorization: `Bearer ${idToken}` },
         });
-        if (!res.ok) {
-          const body = await res.json().catch(() => ({}));
-          throw new Error(body.error ?? "アンケートの取得に失敗しました");
-        }
+        await throwIfFailed(res, "アンケートの取得に失敗しました");
         const body = (await res.json()) as SurveyData;
         if (cancelled) return;
         setSurvey(body);
@@ -73,7 +74,7 @@ function SurveyContent() {
       } catch (e) {
         if (!cancelled) {
           setErrorMessage(e instanceof Error ? e.message : "アンケートの取得に失敗しました");
-          setState("error");
+          setState(isApplicantMaintenanceError(e) ? "maintenance" : "error");
         }
       }
     }
@@ -89,6 +90,7 @@ function SurveyContent() {
     if (!idToken || !survey || !surveyId) return;
     setIsSubmitting(true);
     setErrorMessage("");
+    setNotice("");
     try {
       const answers = survey.questions.map((q) => ({
         questionId: q.id,
@@ -99,12 +101,14 @@ function SurveyContent() {
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${idToken}` },
         body: JSON.stringify({ answers }),
       });
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error(body.error ?? "送信に失敗しました");
-      }
+      await throwIfFailed(res, "送信に失敗しました");
       setState("submitted");
     } catch (e) {
+      // メンテナンス中は、赤いエラーではなく通常の文字で案内し、回答はそのまま残す（画面の仕様 7.3）
+      if (isApplicantMaintenanceError(e)) {
+        setNotice(e.message);
+        return;
+      }
       setErrorMessage(e instanceof Error ? e.message : "送信に失敗しました");
     } finally {
       setIsSubmitting(false);
@@ -112,12 +116,14 @@ function SurveyContent() {
   }
 
   if (state === "loading") return <CenteredMessage text="読み込み中..." />;
+  if (state === "maintenance") return <ApplicantMaintenanceScreen />;
   if (state === "error") return <CenteredMessage text={errorMessage} isError />;
   if (state === "submitted") return <CenteredMessage text="ご回答ありがとうございました。" />;
   if (!survey) return null;
 
   return (
     <div className="mx-auto flex min-h-screen max-w-md flex-col gap-4 bg-background p-4">
+      <ApplicantMaintenanceBanner show={!!notice} />
       <div>
         <h1 className="text-base font-bold text-foreground">{survey.title}</h1>
         {survey.description && (
@@ -188,6 +194,7 @@ function SurveyContent() {
       ))}
 
       {errorMessage && <p className="text-xs text-destructive">{errorMessage}</p>}
+      {notice && <p className="text-base text-foreground">{notice}</p>}
 
       <button
         onClick={handleSubmit}

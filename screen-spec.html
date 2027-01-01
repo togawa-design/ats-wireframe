@@ -170,6 +170,7 @@
     <div class="screen-tab"         onclick="swScreen(this,'s-settings')">⑫ システム設定</div>
     <div class="screen-tab"         onclick="swScreen(this,'s-agency')">⑬ エージェント管理</div>
     <div class="screen-tab"         onclick="swScreen(this,'s-agency-portal')">⑭ エージェントポータル</div>
+    <div class="screen-tab"         onclick="swScreen(this,'s-survey')">⑮ アンケート</div>
   </div>
 
 
@@ -2664,6 +2665,99 @@
     </div><!-- /srm-rules -->
 
   </div><!-- /s-richmenu -->
+
+
+  <!-- =====================================================================
+       ⑮ アンケート（FR036）。2026-12-31 に実装に合わせて追加
+       ===================================================================== -->
+  <div id="s-survey" class="screen-content">
+
+    <div class="overview-grid">
+      <div class="overview-card">
+        <div class="overview-card-label">画面ID</div>
+        <div class="overview-card-val">SCR-15</div>
+      </div>
+      <div class="overview-card">
+        <div class="overview-card-label">ルート</div>
+        <div class="overview-card-val">/masters/surveys・/masters/surveys/[id]</div>
+      </div>
+      <div class="overview-card">
+        <div class="overview-card-label">アクセス権限</div>
+        <div class="overview-card-val">見るのはスタッフ全員（見てよい応募者の分だけ数える）。作成・公開・送信・削除は管理者・採用担当者</div>
+      </div>
+      <div class="overview-card">
+        <div class="overview-card-label">サブタブ</div>
+        <div class="overview-card-val">2つ</div>
+      </div>
+    </div>
+
+    <div class="sub-tabs">
+      <div class="sub-tab active" onclick="swSub(this,'ssv-list','survey-admin')">一覧・作成</div>
+      <div class="sub-tab"       onclick="swSub(this,'ssv-detail','survey-admin')">詳細・送信</div>
+    </div>
+
+    <!-- 一覧・作成 -->
+    <div id="ssv-list" class="sub-content active">
+      <div class="section">
+        <div class="spec-header"><div class="spec-icon spec-icon-blue">📋</div><div class="spec-title">① 表示項目（一覧）</div></div>
+        <table>
+          <thead><tr><th class="col-field">カラム</th><th class="col-src">データソース</th><th>備考</th></tr></thead>
+          <tbody>
+            <tr><td>タイトル</td><td><span class="db-ref">Survey.title</span></td><td>詳細へのリンク</td></tr>
+            <tr><td>ステータス</td><td><span class="db-ref">Survey.status</span></td><td>published: 「公開中」 / draft: 「下書き」</td></tr>
+            <tr><td>質問数</td><td><span class="db-ref">Survey.questions</span></td><td>質問の数</td></tr>
+            <tr><td>送信数</td><td><span class="db-ref">SurveyRecipient</span>（status = sent）</td><td>LINE が受け付けた相手だけ。見てよい応募者の分だけ数える（FR095）</td></tr>
+            <tr><td>回答数</td><td><span class="db-ref">SurveyResponse</span></td><td>見てよい応募者の分だけ数える</td></tr>
+          </tbody>
+        </table>
+        <div class="info-box" style="margin-top:12px;">並びは作成日時の新しい順。アンケートは件数が少ない前提で、ページ送りはない（件数ごとの数は DB で数える）。0 件のときは「アンケートがまだ登録されていません」。</div>
+      </div>
+      <div class="section">
+        <div class="spec-header"><div class="spec-icon spec-icon-green">🖱️</div><div class="spec-title">② 新規作成（管理者・採用担当者）</div></div>
+        <table>
+          <thead><tr><th class="col-field">項目</th><th>説明</th></tr></thead>
+          <tbody>
+            <tr><td>タイトル（必須）・説明</td><td>未入力: <span class="err-msg">タイトルを入力してください</span></td></tr>
+            <tr><td>質問（1 つ以上）</td><td>「質問を追加」「この質問を削除」で増減。内容と回答形式（自由記述 / 単一選択 / 複数選択）。選択式は選択肢を 2 つ以上。足りないときは「質問 n の内容を入力してください」「質問 n の選択肢を2つ以上入力してください」など</td></tr>
+            <tr><td>下書きとして作成</td><td>下書き（draft）で作る</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div><!-- /ssv-list -->
+
+    <!-- 詳細・送信 -->
+    <div id="ssv-detail" class="sub-content">
+      <div class="section">
+        <div class="spec-header"><div class="spec-icon spec-icon-blue">📋</div><div class="spec-title">① 表示項目（詳細）</div></div>
+        <table>
+          <thead><tr><th class="col-field">項目</th><th class="col-src">データソース</th><th>備考</th></tr></thead>
+          <tbody>
+            <tr><td>タイトル・ステータス・説明・質問一覧</td><td><span class="db-ref">Survey</span></td><td>選択式は選択肢も出す</td></tr>
+            <tr><td>回答 n 名／送信 m 名</td><td><span class="db-ref">SurveyResponse</span>・<span class="db-ref">SurveyRecipient</span>（status = sent）</td><td>見てよい応募者の分だけ</td></tr>
+            <tr><td>選択式の集計</td><td><span class="db-ref">SurveyResponse.answers</span></td><td>質問・選択肢ごとの件数を DB で数える（回答を全件読まない）</td></tr>
+            <tr><td>自由記述の回答</td><td><span class="db-ref">SurveyResponse.answers</span></td><td>新しい回答から 50 名分ずつ（ページ送り）。回答なし: 「まだ回答がありません」</td></tr>
+            <tr><td>未回答（管理者・採用担当者）</td><td><span class="db-ref">SurveyRecipient</span>（status = sent、回答なし）</td><td>人数と、名前は 50 名まで（残りは「ほか n 名」）。1 名以上いるときにリマインドのボタンを出す</td></tr>
+            <tr><td>動いているジョブの案内（管理者・採用担当者）</td><td><span class="db-ref">BackgroundJob</span>（survey_send / survey_remind、順番待ち・送信中・一時停止）</td><td>「〈アンケートの送信／アンケートのリマインド〉が動いています（一時停止中は「一時停止しています」）。終わるか取り消すまで、削除と下書きに戻す操作はできません。」と「進み具合を見る」（/jobs/[id]）。見られないジョブはリンクの代わりに「ほかの担当者の送信です」</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="section">
+        <div class="spec-header"><div class="spec-icon spec-icon-green">🖱️</div><div class="spec-title">② 操作（管理者・採用担当者）</div></div>
+        <table>
+          <thead><tr><th class="col-btn">ボタン</th><th>説明</th></tr></thead>
+          <tbody>
+            <tr><td><span class="btn-pill btn-primary">公開する</span></td><td>draft → published。公開すると LIFF から回答でき、送信できる</td></tr>
+            <tr><td><span class="btn-pill btn-secondary">下書きに戻す</span></td><td>送信済みの相手がいれば断る（<span class="err-msg">送信済みのため下書きには戻せません</span>）。送信・リマインドのジョブが動いている間も断る</td></tr>
+            <tr><td><span class="btn-pill btn-primary">送信する</span></td><td>公開中だけ。送信対象はタグで絞る（未選択は「全員(新卒・LINE連携済み・未送信)」）。確認ダイアログの後に裏のジョブ（survey_send）を作り、進み具合の画面へ移る。送信済み・届いたか分からない相手には送らない。本文は「アンケート「タイトル」にご協力ください。」と LIFF の URL（差し込みはしない）。断られても選んだタグは残る</td></tr>
+            <tr><td><span class="btn-pill btn-secondary">未回答者にリマインドを送る</span></td><td>案内を受け付けた未回答の人のうち、案内から 1 時間たち、前のリマインドから 1 時間たった人に送る（survey_remind）。確認ダイアログに「送り始めた分は取り消せません」</td></tr>
+            <tr><td><span class="btn-pill btn-danger">削除</span></td><td>確認ダイアログの後に削除。ジョブが動いている間はボタンを出さない（古い画面から押されたら削除せず、画面を読み直して案内を出す）</td></tr>
+          </tbody>
+        </table>
+        <div class="warn-box">送信・リマインドで断るとき: 同じアンケートの同じ種類のジョブが動いている（<span class="err-msg">このアンケートの〈送信／リマインド〉が、まだ終わっていません</span>＋「進み具合を見る」。見られないほかの担当者のジョブなら、リンクの代わりに <span class="err-msg">ほかの担当者のこのアンケートの〈送信／リマインド〉が、まだ終わっていません。終わるまで待つか、管理者に確認してください</span>）、送る相手がいない、回数の制限（一斉送信と同じ枠。security.html）、LIFF の ID が未設定、公開していない。</div>
+      </div>
+    </div><!-- /ssv-detail -->
+
+  </div><!-- /s-survey -->
 
 
   <!-- =====================================================================
