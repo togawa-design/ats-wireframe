@@ -480,11 +480,7 @@
       <table>
         <thead><tr><th style="width:300px;">変数名</th><th>値の内容</th><th>管理場所</th></tr></thead>
         <tbody>
-          <tr><td><code>DATABASE_URL</code></td><td>Cloud SQL 接続文字列（Cloud Run の Cloud SQL 接続のソケット）</td><td>Secret Manager（Cloud Run のサービスの設定から参照）</td></tr>
           <tr><td><code>FIREBASE_PROJECT_ID</code></td><td>GCP プロジェクト ID</td><td><code>.env.local</code> / Cloud Run の環境変数</td></tr>
-          <tr><td><code>LINE_CHANNEL_SECRET</code></td><td>LINE Messaging API チャンネルシークレット（Webhook 署名検証に使用）</td><td>Secret Manager（Cloud Run のサービスの設定から参照）</td></tr>
-          <tr><td><code>LINE_CHANNEL_ACCESS_TOKEN</code></td><td>LINE Messaging API アクセストークン</td><td>Secret Manager（Cloud Run のサービスの設定から参照）</td></tr>
-          <tr><td><code>GOOGLE_CALENDAR_WEBHOOK_TOKEN</code></td><td>Push Notifications チャンネル検証トークン</td><td>Secret Manager（Cloud Run のサービスの設定から参照）</td></tr>
           <tr><td><code>NEXT_PUBLIC_FIREBASE_*</code></td><td>Firebase SDK 設定（apiKey, authDomain 等）</td><td><code>.env.local</code>（公開可）</td></tr>
           <tr><td><code>PUBLIC_APP_ORIGIN</code></td><td>本番の公開 URL のオリジン（確認用の通しの <code>Origin</code> の照合などに使う）</td><td>Cloud Run の環境変数</td></tr>
           <tr><td><code>MAINTENANCE_STATE_BUCKET</code></td><td>メンテナンスの状態の JSON を置く非公開のバケット名（ADR-0004）</td><td>Cloud Run の環境変数（値はリポジトリに書かない）</td></tr>
@@ -492,7 +488,8 @@
         </tbody>
       </table>
       <div class="info-box">本番（Cloud Run の上）では、<code>MAINTENANCE_STATE_BUCKET</code> と <code>LINE_INBOX_BUCKET</code> のどちらかが欠けているか、状態・受信・書類の 3 つのバケットのどれかが同じ名前だと、起動を止める。デプロイより前に両方をそろえる。</div>
-      <div class="warn-box"><code>LINE_CHANNEL_SECRET</code> と <code>LINE_CHANNEL_ACCESS_TOKEN</code> は絶対にクライアントサイドに露出させないこと。<code>NEXT_PUBLIC_</code> プレフィックスを付けてはいけない。</div>
+      <div class="info-box">秘密の値（DB の接続情報、LINE のチャネルシークレット・アクセストークンなど）は Secret Manager に置き、Cloud Run のサービスの設定から参照する。シークレットの名前と環境変数との対応は、公開のリポジトリに書かない（インフラの台帳で管理）。アプリが読む環境変数名の一覧は <code>apps/web/.env.example</code> を参照。</div>
+      <div class="warn-box">秘密の値を入れる環境変数に <code>NEXT_PUBLIC_</code> を付けてはいけない（クライアントに露出する）。</div>
     </div>
 
     <div class="section">
