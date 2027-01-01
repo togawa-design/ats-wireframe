@@ -55,6 +55,7 @@ ATS（採用管理システム）の設計ドキュメント（HTML、GitHub Pag
 | テストと完了の定義 | `apps/web/TESTING.md` |
 | Git の運用 | `CONTRIBUTING.md` |
 | 監視 | `docs/monitoring.md`（短い説明。台帳の本体は kanshi の非公開リポジトリ） |
+| 運用の手順書 | `docs/runbooks/`（メンテナンスモードなど） |
 
 ## ブランチ
 - `CONTRIBUTING.md` の流れ（作業ブランチ → develop は squash、develop → main は merge commit）に従う。全社の標準（main 1 本）の例外（2026-12-25、小川さんの決定）
