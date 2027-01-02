@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mockDeep, mockReset, type DeepMockProxy } from "vitest-mock-extended";
 import type { PrismaClient } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
@@ -105,7 +105,7 @@ describe("createInterview", () => {
         selection_id: SELECTION_ID,
         stage_id: "stage-1",
         interviewer_id: STAFF_ID_2,
-        scheduled_at: new Date("2027-01-01T10:00"),
+        scheduled_at: new Date("2027-01-01T10:00+09:00"),
         score: 4,
         notes: "良い印象",
       },
@@ -390,4 +390,42 @@ describe("searchInterviewCandidates", () => {
       whereOf([{ OR: [{ position_type: "gino" }, { position_type: null }] }], "架空")
     );
   });
+});
+
+describe("createInterview の面接日時（サーバーの時間帯が UTC）", () => {
+  // 本番（Cloud Run）と同じ UTC にして確かめる。手元の時間帯（日本）だと、時差なしの読み方でも通ってしまう
+  beforeEach(() => {
+    vi.stubEnv("TZ", "UTC");
+    expect(new Date(2027, 0, 1).getTimezoneOffset()).toBe(0);
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+  beforeEach(() => {
+    vi.mocked(getCurrentStaff).mockResolvedValue(mockStaff);
+    prismaMock.selection.findUniqueOrThrow.mockResolvedValue({ current_stage_id: "stage-1" } as never);
+  });
+
+  const form = (scheduled_at: string) =>
+    buildForm({ selection_id: SELECTION_ID, interviewer_id: STAFF_ID_2, scheduled_at });
+
+  it.each([
+    ["昼", "2027-01-15T10:00", "2027-01-15T01:00:00.000Z"],
+    ["日本時間の 0 時（UTC では前の年）", "2027-01-01T00:00", "2026-12-31T15:00:00.000Z"],
+    ["8:59（UTC では前の日）", "2027-01-15T08:59", "2027-01-14T23:59:00.000Z"],
+    ["9:00（UTC でも同じ日）", "2027-01-15T09:00", "2027-01-15T00:00:00.000Z"],
+    ["23:59", "2027-01-15T23:59", "2027-01-15T14:59:00.000Z"],
+  ])("日本時間として保存する: %s", async (_label, input, iso) => {
+    await createInterview(form(input));
+
+    expect(prismaMock.interview.create.mock.calls[0][0].data.scheduled_at).toEqual(new Date(iso));
+  });
+
+  it.each(["abc", "2027-01-15", "2027-02-30T10:00", "2027-01-15T24:00", "2027-01-15T10:00Z"])(
+    "不正な日時（%s）は拒否して、何も書き込まない",
+    async (input) => {
+      await expect(createInterview(form(input))).rejects.toThrow("面接予定日時が不正です");
+      expect(prismaMock.interview.create).not.toHaveBeenCalled();
+    }
+  );
 });

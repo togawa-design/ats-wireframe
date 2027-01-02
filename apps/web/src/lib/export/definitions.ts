@@ -1,3 +1,4 @@
+import { toJstIso } from "@/lib/jst";
 import "server-only";
 import type { PositionType } from "@/generated/prisma/client";
 import type { CsvHeaders } from "@/lib/csv";
@@ -67,7 +68,7 @@ export function toApplicantRow(applicant: ExportApplicant): Row {
     applicant_type: APPLICANT_TYPE_LABELS[applicant.applicant_type] ?? applicant.applicant_type,
     hire_type: HIRE_TYPE_LABELS[applicant.hire_type] ?? applicant.hire_type,
     current_stage: applicant.selection?.current_stage.name ?? "",
-    created_at: applicant.created_at.toISOString(),
+    created_at: toJstIso(applicant.created_at),
   };
 }
 

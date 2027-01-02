@@ -1,4 +1,5 @@
 import "server-only";
+import { jstEndOfDay, jstStartOfDay } from "@/lib/jst";
 import { prisma } from "@/lib/prisma";
 import type { Prisma, PositionType } from "@/generated/prisma/client";
 import { cursorArgs } from "@/lib/pagination";
@@ -10,18 +11,16 @@ export type AnalyticsFilters = {
   to?: Date | null;
 };
 
-/** FR103: `YYYY-MM-DD`形式の開始日文字列をその日の開始時刻のDateに変換する。 */
+/** FR103: `YYYY-MM-DD`形式の開始日文字列を、その日の日本時間の 0 時の Date に変換する。 */
 export function parseFromDate(value?: string): Date | undefined {
   if (!value) return undefined;
-  const date = new Date(`${value}T00:00:00.000Z`);
-  return Number.isNaN(date.getTime()) ? undefined : date;
+  return jstStartOfDay(value);
 }
 
-/** FR103: `YYYY-MM-DD`形式の終了日文字列をその日の終了時刻のDateに変換する(当日分を含めるため)。 */
+/** FR103: `YYYY-MM-DD`形式の終了日文字列を、その日の日本時間の終わりの Date に変換する(当日分を含めるため)。 */
 export function parseToDate(value?: string): Date | undefined {
   if (!value) return undefined;
-  const date = new Date(`${value}T23:59:59.999Z`);
-  return Number.isNaN(date.getTime()) ? undefined : date;
+  return jstEndOfDay(value);
 }
 
 /** FR103: 集計対象期間(応募者の登録日時基準)をPrismaのDateTimeFilterに変換する。 */

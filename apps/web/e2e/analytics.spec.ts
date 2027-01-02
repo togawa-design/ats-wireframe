@@ -33,12 +33,21 @@ test("分析ページでファネルが表示され、CSVエクスポートが�
 
   // FR103: 集計期間を未来日に絞り込むと、該当する応募者がいなくなりファネル件数が0になる
   await page.goto("/analytics");
-  const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  // 期間は日本時間の日付。UTC の日付で作ると、日本の 0〜9 時は「明日」が今日になる
+  const jstDate = (ms: number) => new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Tokyo" }).format(ms);
+  const tomorrow = jstDate(Date.now() + 24 * 60 * 60 * 1000);
   await page.getByLabel("開始日").fill(tomorrow);
   await page.getByRole("button", { name: "絞り込む" }).click();
   await expect(
     page.getByRole("link").filter({ hasText: "エントリー" }).locator("span").nth(1)
   ).toHaveText("0");
+
+  // 開始日・終了日を今日（日本時間）にすると、いま登録した人が入る
+  const today = jstDate(Date.now());
+  await page.goto(`/analytics?from=${today}&to=${today}`);
+  await expect(
+    page.getByRole("link").filter({ hasText: "エントリー" }).locator("span").nth(1)
+  ).not.toHaveText("0");
 
   await page.goto("/analytics");
   const downloadPromise = page.waitForEvent("download");

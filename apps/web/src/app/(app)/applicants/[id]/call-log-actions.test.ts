@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mockDeep, mockReset, type DeepMockProxy } from "vitest-mock-extended";
 import type { PrismaClient } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
@@ -83,7 +83,7 @@ describe("createCallLog", () => {
       data: {
         applicant_id: APPLICANT_ID,
         staff_id: STAFF_ID,
-        called_at: new Date("2026-10-15T10:00"),
+        called_at: new Date("2026-10-15T10:00+09:00"),
         result: "つながった",
         note: "来週再架電予定",
       },
@@ -193,4 +193,40 @@ describe("見てよい応募者かの確認", () => {
     });
     expectNothingWritten();
   });
+});
+
+describe("createCallLog の架電日時（サーバーの時間帯が UTC）", () => {
+  // 本番（Cloud Run）と同じ UTC にして確かめる。手元の時間帯（日本）だと、時差なしの読み方でも通ってしまう
+  beforeEach(() => {
+    vi.stubEnv("TZ", "UTC");
+    expect(new Date(2027, 0, 1).getTimezoneOffset()).toBe(0);
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+  beforeEach(() => {
+    vi.mocked(getCurrentStaff).mockResolvedValue(mockStaff);
+  });
+
+  const run = (called_at: string) => createCallLog(APPLICANT_ID, buildForm({ called_at, result: "不在" }));
+
+  it.each([
+    ["昼", "2026-10-15T10:00", "2026-10-15T01:00:00.000Z"],
+    ["日本時間の 0 時（UTC では前の日）", "2026-10-15T00:00", "2026-10-14T15:00:00.000Z"],
+    ["8:59（UTC では前の日）", "2026-10-15T08:59", "2026-10-14T23:59:00.000Z"],
+    ["9:00（UTC でも同じ日）", "2026-10-15T09:00", "2026-10-15T00:00:00.000Z"],
+  ])("日本時間として保存する: %s", async (_label, input, iso) => {
+    await run(input);
+
+    expect(prismaMock.callLog.create.mock.calls[0][0].data.called_at).toEqual(new Date(iso));
+  });
+
+  it.each(["abc", "2026-10-15", "2026-02-29T10:00", "2026-10-15T10:60", "2026-10-15T10:00+09:00"])(
+    "不正な日時（%s）は拒否して、何も書き込まない",
+    async (input) => {
+      await expect(run(input)).rejects.toThrow("架電日時が不正です");
+      expect(prismaMock.callLog.create).not.toHaveBeenCalled();
+      expect(recordAuditLog).not.toHaveBeenCalled();
+    }
+  );
 });

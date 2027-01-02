@@ -57,6 +57,8 @@ export default defineConfig({
     reuseExistingServer: !process.env.CI,
     timeout: 120_000,
     env: {
+      // 本番（Cloud Run）と同じ UTC で動かす。日本時間の端末でも、時差の扱いの誤りを見逃さないため
+      TZ: "UTC",
       DATABASE_URL: E2E_DATABASE_URL,
       // 確認用の通しの入口は、Origin がこの値と一致する POST だけを受け付ける（ADR-0004）
       PUBLIC_APP_ORIGIN: baseURL,

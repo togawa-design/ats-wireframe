@@ -28,6 +28,8 @@ test("応募者詳細画面で架電履歴を記録でき、架電状況を変�
 
   await expect(page.getByText("まだ架電履歴はありません")).toHaveCount(0);
   await expect(page.getByText("再架電予定")).toBeVisible();
+  // 入力した日本時間のまま表示される（サーバーの時間帯に左右されない）
+  await expect(page.getByText("2026/10/15 10:00")).toBeVisible();
   await expect(page.getByText("E2Eテストスタッフ", { exact: true })).toBeVisible();
 
   // FR110: 要架電フラグを変更すると、応募者一覧で識別バッジ・絞り込みに反映される
