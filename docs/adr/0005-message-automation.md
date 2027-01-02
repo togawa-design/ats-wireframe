@@ -58,7 +58,7 @@
 
 | 列 | 意味 |
 |---|---|
-| `scheduled_at` | 予定の時刻。作るときに時間帯の中へ繰り延べた値（外なら次の開始時刻）。画面に出し、あとで変えない |
+| `scheduled_at` | 予定の時刻。作るときに時間帯の中へ繰り延べた値（外なら次の開始時刻）。画面に出し、取り消した予定を作り直すときを除いて、あとで変えない |
 | `next_attempt_at` | 次に拾う時刻。最初は `scheduled_at`。上限・失敗の再試行で後ろへ動かす |
 | `expires_at` | これを過ぎたら送らない |
 
@@ -102,7 +102,24 @@ LINE の呼び出しには時間の上限を付けます（今の `withTimeout`�
 | 期限の前 | `deadline:<期限日>` |
 | エントリーシート未提出 | `nth:<何回目>` |
 
-**取り消した予定の作り直し**: 一意なので、同じ鍵の行を `scheduled` に戻す形にします。戻せるのは、一度も送信を試みていない行のうち、`cancelled` のものと、後片付けがまだ終わっていない古い `rule_epoch` の `scheduled` のものだけです。担当者が取り消した行と、提出済みで取り消した行は戻しません。ステージ変更は、送る前に戻して進め直すと戻ります。ルールの再有効化で戻すのは期限の前のきっかけだけです。
+#### 取り消した予定の作り直し
+
+鍵が一意なので、同じ鍵でもう一度予定を立てるときは、前の行を `scheduled` に戻します。戻せるのは、一度も送信を試みていない行（`first_attempted_at` が NULL）のうち、`cancelled` のものと、後片付けがまだ終わっていない古い `rule_epoch` の `scheduled` のものだけです。
+
+| 場面 | 戻すか |
+|---|---|
+| ステージを誤って移して戻し、後で正しく移した | 戻す。後の移動の時刻から計算し直す |
+| 面接を削除し、同じ日時で登録し直した（採用担当・管理者） | 戻す。新しい面接の ID と、登録し直した時刻から計算し直す（新しい面接として扱う） |
+| 同じく、面接官が登録し直した | 戻さない |
+| 期限を A → B → A と戻した、空にしてから入れ直した | A の行を戻し、B の行は取り消す。入れ直した時刻で判定し直す |
+| ルールを再び有効にした（面接の前・書類の提出・内定承諾の期限の前） | 戻す。今のルールの時刻の指定で計算し直す |
+| ルールを再び有効にした（ほかのきっかけ） | 戻さない。その後に同じきっかけがもう一度起きた場合は戻す（催促は起こり直さないので戻らない） |
+| 担当者が取り消した、提出済みで取り消した | 戻さない |
+| 送った・送らなかった・失敗・要確認の行 | 戻さない |
+
+- 新しく立てる場合と同じ条件で判定します。リマインドの送る時刻が過ぎていれば戻さず、行は `cancelled` のままです
+- 戻すときは、新しいきっかけ（再有効化はその時点）から `scheduled_at`・`next_attempt_at`・`expires_at` を計算し直し、`rule_epoch`・`interview_id`・`stage_id`・`deadline_date`・`position_type`・`activated_by` を今の値に、`counted_on`・`reason`・`cancelled_by`・`processed_at` を NULL に直します
+- 受け付けられずに `sending` から `scheduled` に戻す行は、`first_attempted_at`・`retry_key`・`sent_to`・`content`・`counted_on` も NULL にします
 
 ### 失敗したときの扱い
 
@@ -140,7 +157,8 @@ LINE の呼び出しには時間の上限を付けます（今の `withTimeout`�
 | 応募者の削除 | `applicants/actions.ts` | 外部キーの連鎖で予定と記録が消える |
 
 - 面接の登録者の区分は、登録の時点で `Interview.notify_applicant`（採用担当・管理者なら真）に残します。期限の前のルールをまとめて作るときも、この列が真の面接だけを対象にします（後から役割が変わっても変わらない）
-- 作るときに絞るのは、ルールが有効なこと、ステージの条件、**中途の応募者を除く**こと、職種区分が明らかに違う人と選考の結果が不合格・辞退・内定辞退の人を除くこと。職種区分が未設定の人と LINE 未連携の人は作り、送る直前に判定して理由を記録する（後で連携・設定される場合があるため）
+- 催促のルールは、**作るときにステージで絞りません**（LINE 連携の時点は最初のステージのため）。ステージは送る直前の判定（そのステージにいる）だけで見ます
+- 作るときに絞るのは、ルールが有効なこと、ステージの条件（催促を除く）、**中途の応募者を除く**こと、職種区分が明らかに違う人と選考の結果が不合格・辞退・内定辞退の人を除くこと。職種区分が未設定の人と LINE 未連携の人は作り、送る直前に判定して理由を記録する（後で連携・設定される場合があるため）
 - 選考の結果の変更（`setResult`・`bulkSetResult`）では何もしない（送る直前の判定で止まる）。不合格の間に面接・期限を登録し、後で結果を戻した場合は、そのリマインドは立たない
 - 担当者が予定を 1 件取り消す操作は、行の ID を指定し、`accessibleApplicantWhere` を結合した条件で `scheduled` の行だけを更新します
 
@@ -175,7 +193,7 @@ PRD 6.3 の条件をすべてここで確かめます。まとまり（100 件�
 | 作業 | 中身 |
 |---|---|
 | 作成（期限の前のルールの有効化・再有効化。有効なルールの時刻の編集では作り直さない） | 送る時刻が `activated_at` より後の面接・期限を、近い順に 1,000 件ずつ `INSERT ... SELECT ... ON CONFLICT` で作る。途中でルールが無効になったらやめる（`epoch` を確かめる） |
-| 後片付け（無効化・対象ステージの変更） | 古い `epoch`・古いステージの `scheduled` の行を 5,000 件ずつ `cancelled` にする |
+| 後片付け（無効化・対象ステージの変更） | 古い `epoch`・古いステージの `scheduled` の行を 5,000 件ずつ `cancelled` にする。催促のルールは、ステージを変えても取り消さない（送る直前に今の指定で判定する） |
 
 | 件数 | 作成・後片付けの時間（**推定。実測していません**） |
 |---|---|
@@ -296,7 +314,7 @@ PRD 6.3 の条件をすべてここで確かめます。まとまり（100 件�
 |---|---|
 | `MessageTemplate`（新） | `id`、`name`、`channel`、`body`、`sort_order`、`is_active`、`created_by`、`updated_by`、各時刻。`(channel, name)` が一意 |
 | `NotificationRule`（新） | `id`、`name`、`trigger_type`（`stage_change`・`interview_confirmed`・`deadline_reminder`・`resume_missing`）、`deadline_kind`（`interview`・`documents`・`offer_acceptance`）、`stage_id`、`position_type`（NULL はすべて）、`delay_minutes`、`days_offset`、`at_minute`、`repeat_count`、`interval_days`、`channel`、`template_id`、`is_active`、`epoch`、`sync_state`、`sync_cursor`、`activated_at`、`activated_by`、`deleted_at`、各時刻 |
-| `NotificationLog`（新） | `id`、`rule_id`、`applicant_id`（**`onDelete: Cascade`**）、`channel`、`dedupe_key`、`rule_epoch`、`stage_id`、`interview_id`（面接の削除で NULL）、`deadline_date`、`occurrence`、`status`、`reason`、`scheduled_at`、`next_attempt_at`、`expires_at`、`counted_on`、`retry_key`、`sent_to`、`content`、`first_attempted_at`、`processed_at`、`activated_by`、`cancelled_by`、各時刻 |
+| `NotificationLog`（新） | `id`、`rule_id`、`applicant_id`（**`onDelete: Cascade`**）、`position_type`（応募者の職種区分の写し。NULL は未設定）、`channel`、`dedupe_key`、`rule_epoch`、`stage_id`、`interview_id`（面接の削除で NULL）、`deadline_date`、`occurrence`、`status`、`reason`、`scheduled_at`、`next_attempt_at`、`expires_at`、`counted_on`、`retry_key`、`sent_to`、`content`、`first_attempted_at`、`processed_at`、`activated_by`、`cancelled_by`、各時刻 |
 | `NotificationDailyStat`（新） | `(rule_id, day, status)` と `count`。状態が確定するときに同じトランザクションで足す |
 | `NotificationDispatcher`（新・1 行） | `next_seq`、`lease_token`、`lease_until`、`blocked_reason`、`blocked_until`、`last_run_at` |
 | `AutomationSetting`（新・1 行） | `company_name`、`window_start_minute`、`window_end_minute`、`daily_limit`、`valid_hours`、`stopped_at`、`stopped_by`、`updated_by`。行がなければ初期値 |
@@ -305,6 +323,8 @@ PRD 6.3 の条件をすべてここで確かめます。まとまり（100 件�
 | `Interview` | `created_at`（既存の行は NULL）、`notify_applicant`（既定は偽。既存の行も偽） |
 | `LineMessage` | `notification_id`（一意、NULL 可）。「自動送信」の印と二重の記録の防止 |
 | 列挙 | 状態は `scheduled`・`sending`・`sent`・`failed`・`unknown`・`skipped`・`cancelled`。`AuditAction` に `automation_change`・`interview_record` |
+
+きっかけの種類（`trigger_type` と、期限の前の `deadline_kind`）は、有効なルールを含め、作った後は変えられません（別のルールを作る）。
 
 遅延は分（`delay_minutes`）か、日数と時刻（`days_offset`・`at_minute`）で持ちます。`delay_hours` と `offer_issued` は作りません。
 
@@ -316,13 +336,16 @@ PRD 6.3 の条件をすべてここで確かめます。まとまり（100 件�
 | 同 | `(next_attempt_at, id)` 状態が `scheduled`・`sending` の行だけ | 拾う |
 | 同 | `(expires_at)` `scheduled` だけ | 期限切れ |
 | 同 | `(applicant_id, scheduled_at desc)`、`(applicant_id, counted_on)` | 応募者の詳細、1 日の上限 |
-| 同 | `(rule_id, scheduled_at desc, id)`、`(rule_id, status, scheduled_at desc, id)` | 送信の記録 |
+| 同 | `(rule_id, scheduled_at desc, id)`、`(rule_id, status, scheduled_at desc, id)` | 送信の記録（職種区分の制限がない人） |
+| 同 | `(rule_id, position_type, scheduled_at desc, id)`、`(rule_id, position_type, status, scheduled_at desc, id)` | 送信の記録と件数（職種区分が限られた人） |
 | 同 | `(interview_id)`、`(rule_id, rule_epoch)` `scheduled` だけ | 取り消し |
 | `Applicant` | `(created_at desc, id)` `resume_url` が NULL の行だけ | 未提出の絞り込み |
 | 同 | `(document_deadline, id)`・`(offer_acceptance_deadline, id)` NULL を除く、`(line_linked_at)` | 作成と見込み |
 | `SelectionHistory` | `(to_stage_id, changed_at)` | 見込み |
 
 条件つきの索引は、マイグレーションの SQL で作ります。
+
+`NotificationLog.position_type` は、応募者の職種区分を今は変えられないので写して持ちます。将来変えられるようにするときは、同じトランザクションでその応募者の行の写しも直します。見てよいかの確認は、今までどおり `accessibleApplicantWhere` でも行います。
 
 ### 移し方と保存
 
@@ -373,10 +396,10 @@ n は応募者です。予定は 1 人 6 件と仮定します（PRD 8 節。実
 | ステージの移動・面接の登録・期限の入力・LINE 連携 | 画面・API | 定数（有効なルールの数まで） |
 | 有効化・無効化 | 画面 | 定数（裏に回す） |
 | 有効化の前の見込み・「LINE 未連携の人数」 | 画面（ダイアログ） | **対象の件数に比例**（上の例外。時間の上限 10 秒） |
-| テンプレート・ルールの一覧 | 画面 | 定数（上限つき）。直近 30 日の受付・失敗・要確認の件数は日ごとの件数の表から |
+| テンプレート・ルールの一覧 | 画面 | 定数（上限つき）。直近 30 日の受付・失敗・要確認の件数は日ごとの件数の表から（全体の数。職種区分で絞らない） |
 | 担当の範囲が限られた人の件数 | 画面 | 1,000 まで数える（超えたら「1,000 件以上」） |
 | 送る予定の件数（詳細・無効化の確認） | 画面 | 1 万まで数える（超えたら「1 万件以上」） |
-| 送信の記録・応募者の詳細 | 画面 | 50 件ずつ。担当の範囲が限られた人は、該当の少ないルールで読み飛ばしが増えうる（実測で確かめる） |
+| 送信の記録・応募者の詳細 | 画面 | 50 件ずつ。職種区分が限られた人は、自分の区分と未設定をそれぞれ索引で 50 件まで引いて合わせる（ほかの区分の行を読み飛ばさない） |
 | 未提出の絞り込み | 画面 | 索引で 50 件ずつ |
 | 拾う・送る・作成・後片付け | 裏 | そのとき処理する件数に比例。1 回に読むのは送信 100 件、作成 1,000 件、更新 5,000 件まで |
 
